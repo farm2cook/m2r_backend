@@ -1,0 +1,435 @@
+import datetime
+import random
+from datetime import timedelta
+from typing import Any, List
+
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app import models, schemas
+from app.api import deps
+from app.core import security
+
+router = APIRouter()
+
+
+@router.get("/", response_model=List[schemas.customer.Customer])
+def read_customers(
+    db: Session = Depends(deps.get_db),
+    skip: int = 0,
+    limit: int = 100,
+    is_verified: bool = None,
+    current_user: Any = Depends(deps.get_current_active_user),
+) -> Any:
+    """
+    Retrieve customers.
+    - Staff: See all.
+    - Partner: See only self.
+    """
+    query = db.query(models.Customer)
+    
+    if getattr(current_user, "identity_type", None) == "partner":
+        query = query.filter(models.Customer.id == current_user.id)
+    else:
+        if is_verified is not None:
+            query = query.filter(models.Customer.is_verified == is_verified)
+            
+    customers = query.offset(skip).limit(limit).all()
+    return customers
+
+
+@router.post("/", response_model=schemas.customer.Customer)
+def create_customer(
+    *,
+    db: Session = Depends(deps.get_db),
+    customer_in: schemas.customer.CustomerCreate,
+    current_user: Any = Depends(deps.get_current_active_superuser),
+) -> Any:
+    """
+    Create new customer (Staff Only).
+    """
+    customer = db.query(models.Customer).filter(models.Customer.email == customer_in.email).first()
+    if customer:
+        raise HTTPException(
+            status_code=400,
+            detail="The customer with this email already exists in the system.",
+        )
+    customer = models.Customer(
+        name=customer_in.name,
+        email=customer_in.email,
+        phone=customer_in.phone,
+        address=customer_in.address,
+        customer_type=customer_in.customer_type,
+        billing_cycle=customer_in.billing_cycle,
+        business_name=customer_in.business_name,
+        tax_id=customer_in.tax_id,
+        business_description=customer_in.business_description,
+        hashed_password=security.get_password_hash(customer_in.password),
+        credit_limit=customer_in.credit_limit,
+        is_verified=customer_in.is_verified,
+        stripe_customer_id=customer_in.stripe_customer_id,
+    )
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+# --- Membership Plans (Moved before user_id routes to avoid shadowing) ---
+@router.post("/membership-plans", response_model=schemas.MembershipPlan)
+def create_membership_plan(
+    plan_in: schemas.MembershipPlanCreate,
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_superuser),
+):
+    """
+    Create a new membership plan (Admin only)
+    """
+    db_obj = models.MembershipPlan(
+        name=plan_in.name, 
+        description=plan_in.description,
+        price=plan_in.price, 
+        duration_days=plan_in.duration_days,
+        benefits=plan_in.benefits,
+        is_active=plan_in.is_active
+    )
+    db.add(db_obj)
+    db.commit() 
+    db.refresh(db_obj)
+    return db_obj
+
+@router.get("/membership-plans", response_model=List[schemas.MembershipPlan])
+def read_membership_plans(db: Session = Depends(deps.get_db)):
+    """
+    Get all membership plans
+    """
+    return db.query(models.MembershipPlan).all()
+
+@router.put("/membership-plans/{plan_id}", response_model=schemas.MembershipPlan)
+def update_membership_plan(
+    plan_id: int,
+    plan_in: schemas.MembershipPlanUpdate,
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_superuser),
+):
+    """
+    Update a membership plan (Admin only)
+    """
+    db_obj = db.query(models.MembershipPlan).filter(models.MembershipPlan.id == plan_id).first()
+    if not db_obj:
+        raise HTTPException(status_code=404, detail="Membership plan not found")
+    
+    update_data = plan_in.dict(exclude_unset=True)
+    for field, value in update_data.items():
+        setattr(db_obj, field, value)
+    
+    db.add(db_obj)
+    db.commit()
+    db.refresh(db_obj)
+    return db_obj
+
+@router.delete("/membership-plans/{plan_id}", response_model=schemas.MembershipPlan)
+def delete_membership_plan(
+    plan_id: int,
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_superuser),
+):
+    """
+    Delete a membership plan (Admin only)
+    """
+    db_obj = db.query(models.MembershipPlan).filter(models.MembershipPlan.id == plan_id).first()
+    if not db_obj:
+        raise HTTPException(status_code=404, detail="Membership plan not found")
+    
+    db.delete(db_obj)
+    db.commit()
+    return db_obj
+
+
+@router.get("/{customer_id}", response_model=schemas.customer.Customer)
+def read_customer(
+    customer_id: int,
+    db: Session = Depends(deps.get_db),
+    current_user: Any = Depends(deps.get_current_active_user),
+) -> Any:
+    """
+    Get customer by ID.
+    - Staff: Any.
+    - Partner: Only self.
+    """
+    # Security: Partners only see themselves
+    if getattr(current_user, "identity_type", None) == "partner":
+        if current_user.id != customer_id:
+            raise HTTPException(status_code=403, detail="Not authorized to view this profile")
+
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return customer
+
+@router.put("/{customer_id}", response_model=schemas.customer.Customer)
+def update_customer(
+    *,
+    db: Session = Depends(deps.get_db),
+    customer_id: int,
+    customer_in: Any = Body(...), # Use Any to handle multiple schema types via Body
+    current_user: Any = Depends(deps.get_current_active_user),
+) -> Any:
+    """
+    Update a customer.
+    - Staff: Full Control (Admin Schema).
+    - Partner: Profile Only (Partner Schema).
+    """
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    is_partner = getattr(current_user, "identity_type", None) == "partner"
+    
+    # Security: Partners only update themselves
+    if is_partner:
+        if current_user.id != customer_id:
+            raise HTTPException(status_code=403, detail="Not authorized to update this profile")
+        
+        # Validate against Partner Schema
+        try:
+            update_data_obj = schemas.customer.CustomerUpdatePartner(**customer_in)
+            update_data = update_data_obj.dict(exclude_unset=True)
+        except Exception as e:
+            raise HTTPException(status_code=422, detail=f"Invalid data for partner profile: {str(e)}")
+            
+    elif current_user.is_superuser:
+        # Validate against Admin Schema
+        try:
+            update_data_obj = schemas.customer.CustomerUpdateAdmin(**customer_in)
+            update_data = update_data_obj.dict(exclude_unset=True)
+        except Exception as e:
+            raise HTTPException(status_code=422, detail=f"Invalid data for admin update: {str(e)}")
+    else:
+        raise HTTPException(status_code=403, detail="Not enough privileges")
+    
+    if "tax_id" in update_data and update_data["tax_id"]:
+        customer.status = "submitted" # Signal to admin
+    
+    for field, value in update_data.items():
+        setattr(customer, field, value)
+    
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+@router.post("/{customer_id}/verify", response_model=schemas.customer.Customer)
+def verify_partner(
+    *,
+    db: Session = Depends(deps.get_db),
+    customer_id: int,
+    current_user: models.User = Depends(deps.get_current_active_superuser),
+) -> Any:
+    """
+    Verify a business partner (Staff Only).
+    """
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Partner not found")
+    
+    customer.is_verified = True
+    customer.status = "verified"
+    customer.is_active = True
+    
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+@router.post("/{customer_id}/suspend", response_model=schemas.customer.Customer)
+def suspend_partner(
+    *,
+    db: Session = Depends(deps.get_db),
+    customer_id: int,
+    current_user: models.User = Depends(deps.get_current_active_superuser),
+) -> Any:
+    """
+    Suspend a business partner (Staff Only).
+    """
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Partner not found")
+    
+    customer.is_verified = False
+    customer.status = "suspended"
+    customer.is_active = False # Immediately block login
+    
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return customer
+
+
+# --- Customer Memberships ---
+@router.post("/{customer_id}/membership", response_model=schemas.Membership)
+def assign_membership(
+    customer_id: int,
+    membership_in: schemas.MembershipCreate,
+    db: Session = Depends(deps.get_db),
+    current_user: Any = Depends(deps.get_current_active_user),
+):
+    """
+    Assign or update membership for a customer.
+    - Staff (Superuser): Can assign to anyone.
+    - Partner: Can only assign to self.
+    """
+    # Security: Partners only update themselves
+    if getattr(current_user, "identity_type", None) == "partner":
+        if current_user.id != customer_id:
+            raise HTTPException(status_code=403, detail="Not authorized to update this profile")
+    elif not current_user.is_superuser:
+        raise HTTPException(status_code=403, detail="Not enough privileges")
+
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    
+    plan = db.query(models.MembershipPlan).filter(models.MembershipPlan.id == membership_in.plan_id).first()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Membership plan not found")
+    
+    # Calculate dates if not provided
+    start_date = membership_in.start_date or datetime.date.today()
+    end_date = membership_in.end_date or (start_date + datetime.timedelta(days=plan.duration_days))
+    
+    # Check if existing membership
+    membership = db.query(models.Membership).filter(models.Membership.customer_id == customer_id).first()
+    if membership:
+        membership.plan_id = membership_in.plan_id
+        membership.start_date = start_date
+        membership.end_date = end_date
+        membership.is_active = True
+    else:
+        membership = models.Membership(
+            customer_id=customer_id,
+            plan_id=membership_in.plan_id,
+            start_date=start_date,
+            end_date=end_date,
+            is_active=True
+        )
+        db.add(membership)
+    
+    db.commit()
+    db.refresh(membership)
+    return membership
+
+@router.get("/{customer_id}/membership", response_model=schemas.Membership)
+def read_customer_membership(
+    customer_id: int,
+    db: Session = Depends(deps.get_db),
+    current_user: Any = Depends(deps.get_current_active_user),
+):
+    """
+    Get membership details for a customer
+    """
+    # Security check (Partners only themselves)
+    if getattr(current_user, "identity_type", None) == "partner" and current_user.id != customer_id:
+        raise HTTPException(status_code=403, detail="Not authorized")
+        
+    membership = db.query(models.Membership).filter(models.Membership.customer_id == customer_id).first()
+    if not membership:
+        raise HTTPException(status_code=404, detail="No membership found for this customer")
+    return membership
+
+@router.delete("/{customer_id}/membership", response_model=schemas.Membership)
+def cancel_membership(
+    customer_id: int,
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_superuser),
+):
+    """
+    Cancel membership for a customer (Admin only)
+    """
+    membership = db.query(models.Membership).filter(models.Membership.customer_id == customer_id).first()
+    if not membership:
+        raise HTTPException(status_code=404, detail="No membership found")
+    
+    db.delete(membership)
+    db.commit()
+    return membership
+
+
+@router.delete("/{customer_id}", response_model=schemas.customer.Customer)
+def delete_customer(
+    *,
+    db: Session = Depends(deps.get_db),
+    customer_id: int,
+    current_user: models.User = Depends(deps.get_current_active_superuser),
+) -> Any:
+    """
+    Delete a customer.
+    """
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    db.delete(customer)
+    db.commit()
+    return customer
+
+
+# --- Password Reset Flow ---
+
+@router.post("/password-reset-request")
+def request_password_reset(
+    request: schemas.PasswordResetRequest,
+    db: Session = Depends(deps.get_db)
+):
+    """
+    Generate an OTP for password reset and mock send it.
+    """
+    customer = db.query(models.Customer).filter(models.Customer.email == request.email).first()
+    if not customer:
+        # Security: Don't reveal if user exists, but for demo we can or just return success
+        return {"message": "If the email exists, an OTP has been sent."}
+    
+    # Generate 6-digit OTP
+    otp = str(random.randint(100000, 999999))
+    customer.otp_code = otp
+    customer.otp_expiry = datetime.datetime.utcnow() + timedelta(minutes=10)
+    
+    db.add(customer)
+    db.commit()
+    
+    # MOCK SEND: In reality, you'd use an Email or SMS service here
+    print(f"DEBUG: OTP for {customer.email} is {otp}")
+    
+    return {"message": "OTP sent successfully to registered email/phone."}
+
+@router.post("/password-reset-confirm")
+def confirm_password_reset(
+    request: schemas.PasswordResetConfirm,
+    db: Session = Depends(deps.get_db)
+):
+    """
+    Verify OTP and update password.
+    """
+    customer = db.query(models.Customer).filter(models.Customer.email == request.email).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    
+    # Verify OTP
+    if not customer.otp_code or customer.otp_code != request.otp:
+        raise HTTPException(status_code=400, detail="Invalid OTP")
+    
+    # Verify Expiry
+    if not customer.otp_expiry or customer.otp_expiry < datetime.datetime.utcnow():
+        raise HTTPException(status_code=400, detail="OTP has expired")
+    
+    # Update Password (Pydantic already validated length and match)
+    customer.hashed_password = security.get_password_hash(request.new_password)
+    
+    # Clear OTP
+    customer.otp_code = None
+    customer.otp_expiry = None
+    
+    db.add(customer)
+    db.commit()
+    
+    return {"message": "Password updated successfully. You can now login with your new password."}
