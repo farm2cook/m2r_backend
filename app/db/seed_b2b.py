@@ -13,63 +13,44 @@ from datetime import datetime, timedelta
 import random
 
 def seed_data(db: Session):
-    print("Clearing existing data...")
-    print("  Deleting Shipments...")
-    db.query(base.Shipment).delete()
-    print("  Deleting GiftCards...")
-    db.query(base.GiftCard).delete()
-    print("  Deleting Invoices...")
-    db.query(base.Invoice).delete()
-    print("  Deleting OrderItems...")
-    db.query(base.OrderItem).delete()
-    print("  Deleting StatusUpdates...")
-    db.query(base.OrderStatusUpdate).delete()
-    print("  Deleting Orders...")
-    db.query(base.Order).delete()
-    print("  Deleting PartnerPrices...")
-    db.query(base.PartnerPrice).delete()
-    print("  Deleting Products...")
-    db.query(base.Product).delete()
-    print("  Deleting Categories...")
-    db.query(base.Category).delete()
-    print("  Deleting BlogPosts...")
-    db.query(base.BlogPost).delete()
-    print("  Deleting Recipes...")
-    db.query(base.Recipe).delete()
-    print("  Deleting WebPages...")
-    db.query(base.WebPage).delete()
-    print("  Deleting Menus...")
-    db.query(base.Menu).delete()
-    print("  Deleting Locations...")
-    db.query(base.Location).delete()
-    print("  Deleting Memberships...")
-    db.query(base.Membership).delete()
-    print("  Deleting MembershipPlans...")
-    db.query(base.MembershipPlan).delete()
-    print("  Deleting Customers...")
-    db.query(base.Customer).delete()
-    print("  Deleting Users...")
-    db.query(base.User).delete()
-    print("  Deleting Configurations...")
-    db.query(base.Configuration).delete()
-    print("  Deleting ShippingMethods...")
-    db.query(base.ShippingMethod).delete()
-    print("  Deleting DeliveryZones...")
-    db.query(base.DeliveryZone).delete()
-    
-    print("Committing deletions...")
-    db.commit()
+    try:
+        print("Clearing existing data using TRUNCATE CASCADE...")
+        from sqlalchemy import text
+        # List only the main tables; CASCADE will handle the rest
+        main_tables = [
+            "users", "customers", "products", "categories", 
+            "configurations", "shipping_methods", "delivery_zones", 
+            "tax_templates"
+        ]
+        
+        for table in main_tables:
+            try:
+                print(f"  Truncating {table}...")
+                db.execute(text(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE"))
+            except Exception as e:
+                print(f"  Warning: Could not truncate {table}: {e}")
+        
+        db.commit()
+    except Exception as e:
+        print(f"Error during clearing: {e}")
+        db.rollback()
+        raise
 
-    print("Seeding B2B Users...")
-    admin_user = base.User(
-        email="admin@b2bmeat.com",
-        hashed_password=get_password_hash("password123"),
-        full_name="B2B Portal Admin",
-        is_superuser=True,
-        role="staff"
-    )
-    db.add(admin_user)
-    db.flush()
+    try:
+        print("Seeding B2B Users...")
+        admin_user = base.User(
+            email="admin@b2bmeat.com",
+            hashed_password=get_password_hash("password123"),
+            full_name="B2B Portal Admin",
+            is_superuser=True,
+            role="staff"
+        )
+        db.add(admin_user)
+        db.commit() # Commit users immediately
+        print(f"  Admin user created: {admin_user.email}")
+    except Exception as e:
+        print(f"Error seeding users: {e}")
+        db.rollback()
 
     print("Seeding Categories...")
     categories = [
@@ -80,7 +61,8 @@ def seed_data(db: Session):
     ]
     for cat in categories:
         db.add(cat)
-    db.flush()
+    db.commit()
+    print(f"  Categories seeded: {len(categories)}")
 
     print("Seeding Partners...")
     today = datetime.utcnow().date()
@@ -98,6 +80,7 @@ def seed_data(db: Session):
             is_verified=True,
             status="verified",
             is_active=True,
+            billing_cycle="weekly",
             created_at=today - timedelta(days=60) # Active
         ),
         base.Customer(
@@ -113,6 +96,7 @@ def seed_data(db: Session):
             is_verified=True,
             status="verified",
             is_active=True,
+            billing_cycle="10_days",
             created_at=today - timedelta(days=120) # Loyal
         ),
         base.Customer(
@@ -129,6 +113,7 @@ def seed_data(db: Session):
             is_verified=True,
             status="verified",
             is_active=True,
+            billing_cycle="monthly",
             created_at=today - timedelta(days=45)
         ),
         base.Customer(
@@ -164,7 +149,8 @@ def seed_data(db: Session):
     ]
     for p in partners:
         db.add(p)
-    db.flush()
+    db.commit()
+    print(f"  Partners seeded: {len(partners)}")
     
     # Seeding Locations for Geographic Analytics
     print("Seeding Locations...")
@@ -176,7 +162,8 @@ def seed_data(db: Session):
     ]
     for loc in locations:
         db.add(loc)
-    db.flush()
+    db.commit()
+    print(f"  Locations seeded: {len(locations)}")
 
     print("Seeding Products...")
     products = [
@@ -196,7 +183,7 @@ def seed_data(db: Session):
             sku="BF-RBY-002",
             price=250.00,
             wholesale_price=215.00,
-            unit="5kg Primal",
+            unit="10lb Primal",
             min_order_quantity=2,
             stock_quantity=120, # Healthy
             category_id=categories[1].id,
@@ -207,7 +194,7 @@ def seed_data(db: Session):
             sku="LMB-FRN-003",
             price=120.00,
             wholesale_price=95.00,
-            unit="2kg Pack",
+            unit="5lb Pack",
             min_order_quantity=10,
             stock_quantity=14, # Low (1.4x MOQ)
             category_id=categories[2].id,
@@ -218,7 +205,7 @@ def seed_data(db: Session):
             sku="SEA-SLM-004",
             price=180.00,
             wholesale_price=160.00,
-            unit="10kg Master Carton",
+            unit="20lb Master Carton",
             min_order_quantity=5,
             stock_quantity=3, # Critical (< MOQ)
             category_id=categories[3].id,
@@ -227,7 +214,8 @@ def seed_data(db: Session):
     ]
     for prod in products:
         db.add(prod)
-    db.flush()
+    db.commit()
+    print(f"  Products seeded: {len(products)}")
 
     print("Seeding Contract Pricing...")
     special_price = base.PartnerPrice(
@@ -236,6 +224,7 @@ def seed_data(db: Session):
         custom_price=195.00
     )
     db.add(special_price)
+    db.commit()
 
     print("Seeding Orders...")
     
@@ -292,6 +281,7 @@ def seed_data(db: Session):
             db.add(item)
             
         order.total_amount = total
+        db.commit() # Commit after each order
     
     # Old orders for Churned customer
     churned_partner = partners[3]
@@ -306,37 +296,73 @@ def seed_data(db: Session):
             location_id=loc.id if loc else None
         )
         db.add(order)
+        db.commit() # Commit after each order
         
     db.commit()
-    db.commit()
 
-    print("Seeding Settings...")
-    configs = [
-        base.Configuration(key="SITE_NAME", value="B2B Meat Platform", description="Platform Public Name"),
-        base.Configuration(key="SUPPORT_EMAIL", value="support@b2bmeat.com", description="Customer Support Contact"),
-        base.Configuration(key="MIN_ORDER_VAL", value="500", description="Minimum order value in USD"),
-        base.Configuration(key="MAX_CREDIT_DEFAULT", value="5000", description="Default credit limit for new partners")
-    ]
-    for c in configs:
-        db.add(c)
-    
-    shipping_methods = [
-        base.ShippingMethod(name="Standard Delivery", price=25.0, estimated_days=3, description="Refrigerated truck delivery"),
-        base.ShippingMethod(name="Express Cooling", price=75.0, estimated_days=1, description="Priority frozen dispatch"),
-        base.ShippingMethod(name="Pickup", price=0.0, estimated_days=0, description="Pickup from warehouse")
-    ]
-    for s in shipping_methods:
-        db.add(s)
-
-    zones = [
-        base.DeliveryZone(name="Downtown Metro", zip_codes="10001,10002,10003", fee=10.0),
-        base.DeliveryZone(name="Suburbs", zip_codes="20001,20005,20010", fee=35.0),
-        base.DeliveryZone(name="Regional", zip_codes="30000,40000", fee=150.0)
-    ]
-    for z in zones:
-        db.add(z)
-    
+    print("Seeding Invoices...")
+    from app.services.invoice import invoice_service
+    all_orders = db.query(base.Order).all()
+    for order in all_orders:
+        # Create an invoice for each order
+        invoice = base.Invoice(
+            customer_id=order.customer_id,
+            order_id=order.id,
+            amount_due=order.total_amount,
+            due_date=order.created_at + timedelta(days=30), # Net 30
+            status="sent",
+            created_at=order.created_at
+        )
+        db.add(invoice)
+        db.flush()
+        
+        # Generate PDF
+        customer = db.query(base.Customer).filter(base.Customer.id == order.customer_id).first()
+        items = db.query(base.OrderItem).filter(base.OrderItem.order_id == order.id).all()
+        
+        try:
+            pdf_url = invoice_service.generate_pdf(invoice, customer, items)
+            invoice.pdf_url = pdf_url
+            db.commit() # Commit after each invoice with its PDF
+        except Exception as e:
+            print(f"  Warning: Failed to generate PDF for invoice {invoice.id}: {e}")
+            db.rollback()
+            
     db.commit()
+    print(f"  Invoices seeded and PDFs generated: {len(all_orders)}")
+
+    try:
+        print("Seeding Settings...")
+        configs = [
+            base.Configuration(key="SITE_NAME", value="B2B Meat Platform", description="Platform Public Name"),
+            base.Configuration(key="SUPPORT_EMAIL", value="support@b2bmeat.com", description="Customer Support Contact"),
+            base.Configuration(key="MIN_ORDER_VAL", value="500", description="Minimum order value in USD"),
+            base.Configuration(key="MAX_CREDIT_DEFAULT", value="5000", description="Default credit limit for new partners")
+        ]
+        for c in configs:
+            db.add(c)
+        
+        shipping_methods = [
+            base.ShippingMethod(name="Standard Delivery", price=25.0, estimated_days=3, description="Refrigerated truck delivery"),
+            base.ShippingMethod(name="Express Cooling", price=75.0, estimated_days=1, description="Priority frozen dispatch"),
+            base.ShippingMethod(name="Pickup", price=0.0, estimated_days=0, description="Pickup from warehouse")
+        ]
+        for s in shipping_methods:
+            db.add(s)
+
+        zones = [
+            base.DeliveryZone(name="Downtown Metro", zip_codes="10001,10002,10003", fee=10.0),
+            base.DeliveryZone(name="Suburbs", zip_codes="20001,20005,20010", fee=35.0),
+            base.DeliveryZone(name="Regional", zip_codes="30000,40000", fee=150.0)
+        ]
+        for z in zones:
+            db.add(z)
+        
+        db.commit()
+    except Exception as e:
+        print(f"Error seeding settings: {e}")
+        db.rollback()
+
     print("Seeding completed successfully!")
 
 if __name__ == "__main__":

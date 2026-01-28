@@ -48,6 +48,7 @@ def create_customer(
     """
     Create new customer (Staff Only).
     """
+    print(f"DEBUG: create_customer - payload: {customer_in.dict()}")
     customer = db.query(models.Customer).filter(models.Customer.email == customer_in.email).first()
     if customer:
         raise HTTPException(
@@ -67,7 +68,14 @@ def create_customer(
         hashed_password=security.get_password_hash(customer_in.password),
         credit_limit=customer_in.credit_limit,
         is_verified=customer_in.is_verified,
+        status=customer_in.status,
         stripe_customer_id=customer_in.stripe_customer_id,
+        current_balance=customer_in.current_balance,
+        wallet_balance=customer_in.wallet_balance,
+        wallet_enabled=customer_in.wallet_enabled,
+        cycle_start_day=customer_in.cycle_start_day,
+        cycle_cutoff_day=customer_in.cycle_cutoff_day,
+        payment_due_day=customer_in.payment_due_day,
     )
     db.add(customer)
     db.commit()
@@ -185,6 +193,7 @@ def update_customer(
         raise HTTPException(status_code=404, detail="Customer not found")
 
     is_partner = getattr(current_user, "identity_type", None) == "partner"
+    print(f"DEBUG: update_customer - ID: {customer_id}, is_partner: {is_partner}, is_superuser: {getattr(current_user, 'is_superuser', False)}")
     
     # Security: Partners only update themselves
     if is_partner:
@@ -211,6 +220,7 @@ def update_customer(
     if "tax_id" in update_data and update_data["tax_id"]:
         customer.status = "submitted" # Signal to admin
     
+    print(f"DEBUG: Updating customer {customer.id} with data {update_data}")
     for field, value in update_data.items():
         setattr(customer, field, value)
     
@@ -397,8 +407,13 @@ def request_password_reset(
     db.add(customer)
     db.commit()
     
-    # MOCK SEND: In reality, you'd use an Email or SMS service here
-    print(f"DEBUG: OTP for {customer.email} is {otp}")
+    # Send OTP via Email
+    from app.services.email import email_service
+    email_sent = email_service.send_password_reset_email(customer.email, customer.name, otp)
+    
+    if not email_sent:
+        # Fallback: Print to console if email service is not configured
+        print(f"DEBUG: OTP for {customer.email} is {otp}")
     
     return {"message": "OTP sent successfully to registered email/phone."}
 

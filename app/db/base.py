@@ -11,7 +11,7 @@ from app.models.catalog import Category, Attribute, AttributeValue, TaxTemplate 
 from app.models.location import Location # noqa
 from app.models.product import Product  # noqa
 from app.models.order import Order, OrderItem, OrderStatusUpdate  # noqa
-from app.models.invoice import Invoice # noqa
+from app.models.invoice import Invoice, CombinedInvoice, Payment # noqa
 from app.models.partner_pricing import PartnerPrice # noqa
 from app.models.sales_extras import Shipment, GiftCard # noqa
 from app.models.cms import WebPage, BlogPost, Recipe # noqa

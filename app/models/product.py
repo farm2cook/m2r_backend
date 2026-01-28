@@ -23,7 +23,7 @@ class Product(Base, TimestampMixin):
     sku = Column(String(100), unique=True, index=True)
     image_url = Column(String(500), nullable=True)
     stock_quantity = Column(Integer, default=0)
-    unit = Column(String(50), default="unit") # kg, unit, box, etc.
+    unit = Column(String(50), default="unit") # lbs, unit, box, etc.
     min_order_quantity = Column(Integer, default=1) # MOQ
     volume_tiers = Column(JSON, nullable=True) # e.g. {"10": 40.0, "50": 35.0}
     
@@ -54,6 +54,6 @@ class ProductVariant(Base, TimestampMixin):
     # Link to attributes (e.g. Cut Style -> Diced)
     attribute_values = relationship(
         "AttributeValue", 
-        secondary=variant_attribute_values,
+        secondary="variant_attribute_values",
         backref="variants"
     )

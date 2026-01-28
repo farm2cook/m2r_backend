@@ -38,16 +38,26 @@ class Customer(Base, TimestampMixin):
     status = Column(String(50), default="draft")  # draft, submitted, verified, suspended
 
     business_name = Column(String(255), index=True, nullable=True)
+    owner_name = Column(String(255), nullable=True)
     tax_id = Column(String(100), nullable=True)
     business_description = Column(Text, nullable=True)  # Description of business core
     hashed_password = Column(String(255), nullable=True)  # For B2B Login
     is_active = Column(Boolean, default=True)
     stripe_customer_id = Column(String(255), nullable=True)
     wallet_balance = Column(Float, default=0.0)
+    wallet_enabled = Column(Boolean, default=True)
+    
+    # Billing Cycle Configuration (1-31)
+    cycle_start_day = Column(Integer, default=1)
+    cycle_cutoff_day = Column(Integer, default=30)
+    payment_due_day = Column(Integer, default=5)
     
     # Password Reset
     otp_code = Column(String(10), nullable=True)
     otp_expiry = Column(DateTime, nullable=True)
+    
+    # Invoice Generation Tracking
+    last_combined_invoice_date = Column(Date, nullable=True)  # Track last combined invoice generation
 
     orders = relationship("Order", back_populates="customer")
     invoices = relationship("Invoice", back_populates="customer")

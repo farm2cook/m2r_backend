@@ -42,7 +42,7 @@ test_product = {
     "wholesale_price": 40.0,
     "sku": f"TEST-CHICKEN-{json.dumps({}).__hash__() % 10000}",  # Random SKU
     "stock_quantity": 100,
-    "unit": "kg",
+    "unit": "lb",
     "min_order_quantity": 1,
     "volume_tiers": {
         "10": 42.0,

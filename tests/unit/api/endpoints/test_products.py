@@ -31,7 +31,7 @@ class TestProductsEndpoints:
             sku="TEST001",
             price=100.0,
             wholesale_price=80.0,
-            unit="kg",
+            unit="lb",
             stock_quantity=50,
             is_active=True
         )
@@ -85,7 +85,7 @@ class TestProductsEndpoints:
             "sku": "NEW001",
             "price": 150.0,
             "wholesale_price": 120.0,
-            "unit": "kg",
+            "unit": "lb",
             "stock_quantity": 100,
             "is_active": True,
             "min_order_quantity": 1
@@ -121,7 +121,7 @@ class TestProductsEndpoints:
             name="Existing Product",
             sku="DUP001",
             price=100.0,
-            unit="kg",
+            unit="lb",
             stock_quantity=50
         )
         db.add(existing_product)
@@ -139,7 +139,7 @@ class TestProductsEndpoints:
             "name": "Duplicate Product",
             "sku": "DUP001",
             "price": 150.0,
-            "unit": "kg",
+            "unit": "lb",
             "stock_quantity": 100
         }
         
@@ -169,7 +169,7 @@ class TestProductsEndpoints:
             name="Specific Product",
             sku="SPEC001",
             price=200.0,
-            unit="kg",
+            unit="lb",
             stock_quantity=30
         )
         db.add(product)
@@ -242,7 +242,7 @@ class TestProductsEndpoints:
             name="Delete Me",
             sku="DEL001",
             price=100.0,
-            unit="kg",
+            unit="lb",
             stock_quantity=10
         )
         db.add(product)

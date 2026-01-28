@@ -164,7 +164,7 @@ async def whatsapp_webhook(
             else:
                 # FALLBACK: Greeting or General Help
                 name = customer.name if customer else "there"
-                response_text = f"👋 Hello {name}!\n\nI can help you order naturally. Just type what you need, e.g.:\n_'Send me 10kg chicken and 5 ribeyes'_"
+                response_text = f"👋 Hello {name}!\n\nI can help you order naturally. Just type what you need, e.g.:\n_'Send me 10lb chicken and 5 ribeyes'_"
                 response_text += "\n\n*Other Commands:*\n• CATALOG: See products\n• ORDER <ID>: Check status"
         
         resp.message(response_text)

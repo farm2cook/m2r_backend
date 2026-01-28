@@ -11,7 +11,7 @@ from .product import (
     ProductVariant, ProductVariantCreate, ProductVariantUpdate
 )
 from .order import Order, OrderCreate, OrderUpdate
-from .invoice import Invoice, InvoiceCreate, InvoiceUpdate
+from .invoice import Invoice, InvoiceCreate, InvoiceUpdate, CombinedInvoice, CombinedInvoiceCreate
 from .partner_pricing import PartnerPrice, PartnerPriceCreate, PartnerPriceUpdate
 from .location import Location, LocationCreate, LocationUpdate
 from .sales_extras import (

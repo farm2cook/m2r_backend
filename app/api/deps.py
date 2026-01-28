@@ -77,3 +77,18 @@ def get_current_active_superuser(
             detail="The user doesn't have enough privileges"
         )
     return current_user
+
+
+def get_current_active_staff(
+    current_user: Any = Depends(get_current_user),
+) -> models.User:
+    """
+    Dependency for endpoints that require staff or admin access (not B2B partners).
+    """
+    if getattr(current_user, "identity_type", None) != "staff":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="B2B Partners cannot access this feature. Staff/Admin access required."
+        )
+    return current_user
+

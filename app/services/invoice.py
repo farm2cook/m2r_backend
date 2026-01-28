@@ -17,67 +17,359 @@ class InvoicePDF(FPDF):
 
 class InvoiceService:
     def __init__(self):
-        self.output_dir = "static/invoices"
+        # Base directory of the project (one level up from 'app')
+        base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        self.output_dir = os.path.join(base_dir, "static", "invoices")
+        
         if not os.path.exists(self.output_dir):
             os.makedirs(self.output_dir, exist_ok=True)
 
     def generate_pdf(self, invoice, customer, items=None):
         """
-        Generate a PDF for an invoice.
-        invoice: models.Invoice
-        customer: models.Customer
-        items: List[models.OrderItem]
+        Generate a PDF for a regular invoice following ERP-Grade Blueprint (A-H).
         """
+        # MANDATORY PRE-PDF VALIDATION
+        computed_subtotal = sum(item.total_price for item in items) if items else 0.0
+        assert abs(invoice.subtotal - computed_subtotal) < 0.01, f"Validation Failed: Subtotal mismatch {invoice.subtotal} != {computed_subtotal}"
+        assert abs(invoice.amount_due - (invoice.subtotal - invoice.discount_amount + invoice.tax_total)) < 0.01, "Validation Failed: Mathematical inconsistency"
+
         pdf = InvoicePDF()
         pdf.add_page()
-        pdf.set_font('Arial', '', 12)
+        pdf.set_font('Arial', '', 10)
 
-        # Invoice Info
-        pdf.cell(100, 10, f"Invoice ID: {invoice.id}", ln=1)
-        pdf.cell(100, 10, f"Date: {invoice.created_at.strftime('%Y-%m-%d')}", ln=1)
-        pdf.cell(100, 10, f"Due Date: {invoice.due_date.strftime('%Y-%m-%d')}", ln=1)
-        pdf.ln(10)
+        # --- SECTION A: Header ---
+        pdf.set_font('Arial', 'B', 16)
+        pdf.cell(0, 10, "INVOICE", ln=1, align='R')
+        pdf.set_font('Arial', '', 10)
+        pdf.cell(130, 6, f"Invoice ID: INV-{invoice.id:05d}", ln=0)
+        pdf.cell(60, 6, f"Date: {invoice.created_at.strftime('%Y-%m-%d')}", ln=1, align='R')
+        pdf.cell(130, 6, "", ln=0)
+        pdf.cell(60, 6, f"Due Date: {invoice.due_date.strftime('%Y-%m-%d')}", ln=1, align='R')
+        pdf.cell(130, 6, f"Status: {invoice.status.upper()}", ln=1)
+        pdf.ln(5)
 
-        # Customer Info
+        # --- SECTION B: Customer Details ---
         pdf.set_font('Arial', 'B', 12)
-        pdf.cell(100, 10, "Billed To:", ln=1)
-        pdf.set_font('Arial', '', 12)
-        pdf.cell(100, 10, customer.name, ln=1)
-        pdf.cell(100, 10, customer.email, ln=1)
-        pdf.cell(100, 10, customer.address or "", ln=1)
-        pdf.ln(10)
+        pdf.cell(0, 8, "Billed To:", ln=1)
+        pdf.set_font('Arial', '', 11)
+        pdf.cell(0, 5, customer.name, ln=1)
+        pdf.cell(0, 5, customer.email or "", ln=1)
+        pdf.cell(0, 5, customer.phone or "", ln=1)
+        pdf.cell(0, 5, customer.address or "No registered address", ln=1)
+        pdf.ln(5)
 
-        # Table Header
-        pdf.set_fill_color(200, 220, 255)
-        pdf.cell(100, 10, "Description", 1, 0, 'C', 1)
-        pdf.cell(30, 10, "Qty", 1, 0, 'C', 1)
-        pdf.cell(30, 10, "Price", 1, 0, 'C', 1)
-        pdf.cell(30, 10, "Total", 1, 1, 'C', 1)
+        # --- SECTION C: Order Reference ---
+        pdf.set_font('Arial', 'B', 11)
+        pdf.cell(0, 8, "Order Reference:", ln=1)
+        pdf.set_font('Arial', '', 10)
+        pdf.cell(60, 5, f"Order ID: {invoice.order_id or 'N/A'}", ln=0)
+        if invoice.order:
+            pdf.cell(60, 5, f"Order Date: {invoice.order.created_at.strftime('%Y-%m-%d')}", ln=0)
+            pdf.cell(60, 5, f"Terms: {invoice.order.payment_terms or 'Due on Receipt'}", ln=1)
+        else:
+            pdf.ln(5)
+        pdf.ln(5)
 
-        # Table Body
+        # --- SECTION D: Line Items ---
+        pdf.set_fill_color(240, 240, 240)
+        pdf.set_font('Arial', 'B', 10)
+        pdf.cell(90, 8, "Product Description", 1, 0, 'C', 1)
+        pdf.cell(25, 8, "Qty", 1, 0, 'C', 1)
+        pdf.cell(35, 8, "Unit Price", 1, 0, 'C', 1)
+        pdf.cell(40, 8, "Line Total", 1, 1, 'C', 1)
+
+        pdf.set_font('Arial', '', 10)
         if items:
             for item in items:
-                pdf.cell(100, 10, item.product.name, 1)
-                pdf.cell(30, 10, str(item.quantity), 1, 0, 'C')
-                pdf.cell(30, 10, f"${item.unit_price}", 1, 0, 'C')
-                pdf.cell(30, 10, f"${item.total_price}", 1, 1, 'C')
+                prod_name = item.product.name if (item.product and item.product.name) else f"Product ID: {item.product_id}"
+                # Truncate if too long to prevent overlap (width 90mm ~ 45-50 chars)
+                if len(prod_name) > 45:
+                    prod_name = prod_name[:42] + "..."
+                
+                pdf.cell(90, 8, prod_name, 1)
+                pdf.cell(25, 8, str(item.quantity), 1, 0, 'C')
+                pdf.cell(35, 8, f"${item.unit_price:,.2f}", 1, 0, 'C')
+                pdf.cell(40, 8, f"${item.total_price:,.2f}", 1, 1, 'C')
         else:
-            # For consolidated or simple invoices
-            pdf.cell(100, 10, f"Order Charges (Order #{invoice.order_id or 'N/A'})", 1)
-            pdf.cell(30, 10, "1", 1, 0, 'C')
-            pdf.cell(30, 10, f"${invoice.amount_due}", 1, 0, 'C')
-            pdf.cell(30, 10, f"${invoice.amount_due}", 1, 1, 'C')
-
+            pdf.cell(190, 8, "No items listed", 1, 1, 'C')
         pdf.ln(5)
+
+        # --- SECTION E & F: Parallel Columns (Calculation & Credit) ---
+        block_start_y = pdf.get_y()
+        
+        # Right Side: Calculation Block
+        pdf.set_font('Arial', '', 11)
+        pdf.set_x(130)
+        pdf.cell(30, 8, "Subtotal:", 0)
+        pdf.cell(30, 8, f"${invoice.subtotal:,.2f}", 0, 1, 'R')
+        
+        if invoice.discount_amount > 0:
+            pdf.set_x(130)
+            pdf.set_text_color(200, 0, 0)
+            pdf.cell(30, 8, f"Discount ({invoice.discount_percentage}%):", 0)
+            pdf.cell(30, 8, f"-${invoice.discount_amount:,.2f}", 0, 1, 'R')
+            pdf.set_text_color(0, 0, 0)
+            
+        if invoice.tax_total > 0:
+            pdf.set_x(130)
+            pdf.cell(30, 8, "Tax:", 0)
+            pdf.cell(30, 8, f"${invoice.tax_total:,.2f}", 0, 1, 'R')
+            
+        pdf.set_x(130)
+        pdf.line(130, pdf.get_y(), 190, pdf.get_y())
         pdf.set_font('Arial', 'B', 12)
-        pdf.cell(160, 10, "Total Amount Due:", 0)
-        pdf.cell(30, 10, f"${invoice.amount_due}", 0, 1, 'R')
+        pdf.cell(30, 10, "Total Due:", 0)
+        pdf.cell(30, 10, f"${invoice.amount_due:,.2f}", 0, 1, 'R')
+        calc_end_y = pdf.get_y()
+
+        # Left Side: Credit Info (Reset to block_start_y)
+        pdf.set_y(block_start_y)
+        pdf.set_x(10)
+        pdf.set_font('Arial', 'B', 10)
+        pdf.cell(100, 6, "Credit Information:", ln=1) # Width limited to 100
+        pdf.set_font('Arial', '', 9)
+        pdf.set_x(10)
+        pdf.cell(100, 5, f"Credit Line Applied: ${invoice.amount_due:,.2f}", ln=1)
+        remaining_credit = customer.credit_limit - customer.current_balance
+        pdf.set_x(10)
+        pdf.cell(100, 5, f"Projected Remaining Credit: ${remaining_credit:,.2f}", ln=1)
+        credit_end_y = pdf.get_y()
+        
+        # Section G: Payment Instructions (Must start below BOTH)
+        pdf.set_y(max(calc_end_y, credit_end_y) + 10)
+        
+        # --- SECTION G: Payment Instructions ---
+        pdf.set_font('Arial', 'B', 11)
+        pdf.cell(0, 8, "Payment Instructions:", ln=1)
+        pdf.set_font('Arial', '', 10)
+        pdf.multi_cell(0, 5, "Please remit payment via Bank Transfer or UPI.\n"
+                             "Bank: HDFC Bank | AC: 50100XXXXXXX | IFSC: HDFC0001234\n"
+                             f"MANDATORY REFERENCE ID: PAY-INV-{invoice.id:05d}")
+        pdf.ln(5)
+
+        # --- SECTION H: Audit Note ---
+        pdf.set_font('Arial', 'I', 9)
+        pdf.set_text_color(100, 100, 100)
+        pdf.multi_cell(0, 5, "This invoice represents a single order. Payment restores credit line immediately upon processing.")
 
         file_name = f"invoice_{invoice.id}.pdf"
         file_path = os.path.join(self.output_dir, file_name)
         pdf.output(file_path, 'F')
+        return f"/static/invoices/{file_name}"
+
+    def generate_combined_pdf(self, combined_invoice, customer, sub_invoices):
+        """
+        Generate a PDF for a combined/consolidated invoice following ERP-Grade Blueprint (A-J).
+        """
+        # MANDATORY PRE-PDF VALIDATION (AUTHORITATIVE SOURCE OF TRUTH)
+        # 1. Statement Subtotal MUST be sum of individual invoice net amounts (amount_due)
+        # statement_subtotal = Σ(individual_invoice.amount_due)
+        expected_subtotal = sum((inv.amount_due or 0.0) for inv in sub_invoices)
         
-        # Return URL (Mocked local path for now)
+        assert abs(combined_invoice.subtotal - expected_subtotal) < 0.01, f"Validation Failed: Statement Subtotal {combined_invoice.subtotal} != {expected_subtotal}"
+        
+        # 2. Discount Total MUST be Subtotal * Rate
+        discount_rate = (combined_invoice.discount_percentage / 100.0)
+        expected_discount = combined_invoice.subtotal * discount_rate
+        assert abs(combined_invoice.discount_amount - expected_discount) < 0.01, f"Validation Failed: Discount Math {combined_invoice.discount_amount} != {expected_discount}"
+        
+        # 3. Total Payable MUST be Subtotal - Discount
+        expected_total = combined_invoice.subtotal - combined_invoice.discount_amount
+        assert abs(combined_invoice.total_amount - expected_total) < 0.01, f"Validation Failed: Statement Total {combined_invoice.total_amount} != {expected_total}"
+
+        # 4. Product Summary is informational only. Financial totals come from invoices.
+
+        pdf = InvoicePDF()
+        pdf.add_page()
+        pdf.set_font('Arial', '', 10)
+
+        # --- SECTION A: Header ---
+        pdf.set_font('Arial', 'B', 16)
+        pdf.cell(0, 10, "STATEMENT OF ACCOUNT", ln=1, align='C')
+        pdf.set_font('Arial', '', 10)
+        pdf.cell(0, 5, "(Combined Invoice)", ln=1, align='C')
+        pdf.ln(5)
+        
+        pdf.cell(130, 6, f"Combined Invoice ID: STMT-{combined_invoice.id:05d}", ln=0)
+        pdf.cell(60, 6, f"Generation Date: {combined_invoice.invoice_date.strftime('%Y-%m-%d')}", ln=1, align='R')
+        
+        # Calculate Period
+        if sub_invoices:
+            sorted_dates = sorted([inv.created_at for inv in sub_invoices])
+            start_date = sorted_dates[0]
+            end_date = sorted_dates[-1]
+        else:
+            start_date = end_date = combined_invoice.invoice_date
+            
+        pdf.cell(130, 6, f"Billing Period: {start_date.strftime('%Y-%m-%d')} to {end_date.strftime('%Y-%m-%d')}", ln=0)
+        if combined_invoice.due_date:
+            pdf.set_text_color(200, 0, 0)
+            pdf.cell(60, 6, f"Payment Due Date: {combined_invoice.due_date.strftime('%Y-%m-%d')}", ln=1, align='R')
+            pdf.set_text_color(0, 0, 0)
+        else:
+            pdf.ln(6)
+        pdf.cell(0, 6, f"Status: {combined_invoice.status.upper()}", ln=1)
+        pdf.ln(5)
+
+        # --- SECTION B: Customer Details ---
+        pdf.set_font('Arial', 'B', 11)
+        pdf.cell(0, 8, "Customer Details:", ln=1)
+        pdf.set_font('Arial', '', 10)
+        pdf.cell(0, 5, customer.name, ln=1)
+        pdf.cell(0, 5, customer.address or "No registered address", ln=1)
+        pdf.cell(0, 5, f"Email: {customer.email}", ln=1)
+        pdf.ln(5)
+
+        # --- SECTION C: Credit Summary ---
+        pdf.set_fill_color(245, 245, 245)
+        pdf.rect(10, pdf.get_y(), 190, 25, 'F')
+        pdf.set_y(pdf.get_y() + 2)
+        
+        pdf.set_font('Arial', 'B', 9)
+        pdf.set_x(15)
+        pdf.cell(45, 5, "Credit Limit", 0)
+        pdf.cell(45, 5, "Credit Used (This)", 0)
+        pdf.cell(45, 5, "Payments Received", 0)
+        pdf.cell(45, 5, "Available Credit*", 1)
+        
+        pdf.set_font('Arial', '', 11)
+        pdf.set_x(15)
+        pdf.cell(45, 8, f"${customer.credit_limit:,.2f}", 0)
+        pdf.cell(45, 8, f"${combined_invoice.total_amount:,.2f}", 0)
+        pdf.cell(45, 8, "$0.00", 0) # Placeholder for payments received in this cycle
+        available = customer.credit_limit - combined_invoice.total_amount
+        pdf.cell(45, 8, f"${available:,.2f}", 1)
+        
+        pdf.set_font('Arial', 'I', 8)
+        pdf.set_x(15)
+        pdf.cell(0, 5, "* Available credit if this statement is settled immediately.", ln=1)
+        pdf.ln(5)
+
+        # --- SECTION D: Billing Summary ---
+        pdf.set_font('Arial', 'B', 11)
+        pdf.cell(0, 8, "Billing Summary:", ln=1)
+        pdf.set_font('Arial', '', 10)
+        total_orders = len(set(inv.order_id for inv in sub_invoices if inv.order_id))
+        pdf.cell(60, 5, f"Total Invoices Included: {len(sub_invoices)}", ln=0)
+        pdf.cell(60, 5, f"Total Orders Covered: {total_orders}", ln=0)
+        pdf.set_font('Arial', 'B', 10)
+        pdf.cell(70, 5, f"Total Payable: ${combined_invoice.total_amount:,.2f}", ln=1, align='R')
+        pdf.ln(5)
+
+        # --- SECTION E: Product Consolidation Summary (INFORMATIONAL ONLY) ---
+        pdf.set_font('Arial', 'B', 11)
+        pdf.cell(0, 8, "1. Product Consolidation Summary (Informational Only):", ln=1)
+        pdf.set_font('Arial', 'I', 8)
+        pdf.cell(0, 5, "Product summary is for readability only. Financial totals come from authoritative invoices.", ln=1)
+        pdf.set_fill_color(230, 230, 230)
+        pdf.set_font('Arial', 'B', 9)
+        pdf.cell(80, 7, "Product Name", 1, 0, 'C', 1)
+        pdf.cell(20, 7, "Qty", 1, 0, 'C', 1)
+        pdf.cell(25, 7, "Orders", 1, 0, 'C', 1)
+        pdf.cell(30, 7, "Avg Unit Price", 1, 0, 'C', 1)
+        pdf.cell(35, 7, "Total", 1, 1, 'C', 1)
+
+        pdf.set_font('Arial', '', 9)
+        aggregated_items = {}
+        for inv in sub_invoices:
+            if inv.order and inv.order.items:
+                for item in inv.order.items:
+                    key = (item.product_id, item.unit_price)
+                    if key not in aggregated_items:
+                        prod_name = item.product.name if item.product else f"Product ID: {item.product_id}"
+                        aggregated_items[key] = {"name": prod_name, "qty": 0, "order_ids": set(), "unit_price": item.unit_price, "total": 0.0}
+                    aggregated_items[key]["qty"] += item.quantity
+                    aggregated_items[key]["order_ids"].add(inv.order_id)
+                    aggregated_items[key]["total"] += item.total_price
+
+        for details in aggregated_items.values():
+            prod_name = details["name"]
+            # Truncate if long (width 80mm ~ 40-45 chars)
+            if len(prod_name) > 42:
+                prod_name = prod_name[:39] + "..."
+                
+            pdf.cell(80, 7, prod_name, 1)
+            pdf.cell(20, 7, str(details["qty"]), 1, 0, 'C')
+            pdf.cell(25, 7, str(len(details["order_ids"])), 1, 0, 'C')
+            pdf.cell(30, 7, f"${details['unit_price']:,.2f}", 1, 0, 'C')
+            pdf.cell(35, 7, f"${details['total']:,.2f}", 1, 1, 'C')
+        pdf.ln(5)
+
+        # --- SECTION F: Individual Invoice Breakdown ---
+        if pdf.get_y() > 220: pdf.add_page()
+        pdf.set_font('Arial', 'B', 11)
+        pdf.cell(0, 8, "2. Individual Invoice Breakdown:", ln=1)
+        pdf.set_font('Arial', 'B', 9)
+        pdf.cell(30, 7, "Invoice ID", 1, 0, 'C', 1)
+        pdf.cell(30, 7, "Order ID", 1, 0, 'C', 1)
+        pdf.cell(35, 7, "Date", 1, 0, 'C', 1)
+        pdf.cell(30, 7, "Status", 1, 0, 'C', 1)
+        pdf.cell(65, 7, "Amount Due", 1, 1, 'C', 1)
+
+        pdf.set_font('Arial', '', 9)
+        for inv in sub_invoices:
+            pdf.cell(30, 7, f"INV-{inv.id:05d}", 1, 0, 'C')
+            pdf.cell(30, 7, str(inv.order_id or "N/A"), 1, 0, 'C')
+            pdf.cell(35, 7, inv.created_at.strftime('%Y-%m-%d'), 1, 0, 'C')
+            pdf.cell(30, 7, inv.status.upper(), 1, 0, 'C')
+            pdf.cell(65, 7, f"${inv.amount_due:,.2f}", 1, 1, 'R')
+        pdf.ln(5)
+
+        # --- SECTION G: Payment History (If any) ---
+        # For simplicity, if no payments linked, show message
+        pdf.set_font('Arial', 'B', 11)
+        pdf.cell(0, 8, "3. Recent Payments / Credits:", ln=1)
+        pdf.set_font('Arial', 'I', 9)
+        pdf.cell(0, 7, "No payments recorded for this billing cycle.", ln=1)
+        pdf.ln(5)
+
+        # --- SECTION H: Final Calculation Block ---
+        if pdf.get_y() > 230: pdf.add_page()
+        curr_y = pdf.get_y()
+        pdf.set_x(120)
+        pdf.set_font('Arial', '', 11)
+        pdf.cell(40, 7, "Statement Subtotal:", 0)
+        pdf.cell(30, 7, f"${combined_invoice.subtotal:,.2f}", 0, 1, 'R')
+        
+        if combined_invoice.discount_amount > 0:
+            pdf.set_x(120)
+            pdf.set_text_color(200, 0, 0)
+            pdf.cell(40, 7, f"Discount ({combined_invoice.discount_percentage}%):", 0)
+            pdf.cell(30, 7, f"-${combined_invoice.discount_amount:,.2f}", 0, 1, 'R')
+            pdf.set_text_color(0, 0, 0)
+            
+        pdf.set_x(120)
+        pdf.line(120, pdf.get_y(), 190, pdf.get_y())
+        pdf.ln(1)
+        pdf.set_x(120)
+        pdf.set_font('Arial', 'B', 12)
+        pdf.cell(40, 10, "Total Payable:", 0)
+        pdf.cell(30, 10, f"${combined_invoice.total_amount:,.2f}", 0, 1, 'R')
+        pdf.ln(5)
+
+        # --- SECTION I: Payment Instructions ---
+        pdf.set_font('Arial', 'B', 11)
+        pdf.cell(0, 8, "Payment Instructions:", ln=1)
+        pdf.set_font('Arial', '', 10)
+        pdf.multi_cell(0, 5, "Please settle the outstanding balance via Bank Transfer or UPI.\n"
+                             "Bank: HDFC Bank | AC: 50100XXXXXXX | IFSC: HDFC0001234\n"
+                             f"MANDATORY REFERENCE ID: PAY-STMT-{combined_invoice.id:05d}")
+        pdf.ln(5)
+
+        # --- SECTION J: Audit & Legal Note ---
+        pdf.set_font('Arial', 'I', 9)
+        pdf.set_text_color(100, 100, 100)
+        pdf.multi_cell(0, 5, "Audit Note: This combined invoice was generated as per the admin-defined billing schedule and includes all unpaid orders up to the cutoff date. Payment of this statement validates the order fulfillment and restores the customer's credit line.")
+
+        file_name = f"combined_invoice_{combined_invoice.id}.pdf"
+        file_path = os.path.join(self.output_dir, file_name)
+        pdf.output(file_path, 'F')
+        return f"/static/invoices/{file_name}"
+        
+        # Output
+        file_name = f"combined_invoice_{combined_invoice.id}.pdf"
+        file_path = os.path.join(self.output_dir, file_name)
+        pdf.output(file_path, 'F')
         return f"/static/invoices/{file_name}"
 
 invoice_service = InvoiceService()

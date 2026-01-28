@@ -36,7 +36,7 @@ class TestOrdersEndpoints:
             sku="TEST001",
             price=100.0,
             wholesale_price=80.0,
-            unit="kg",
+            unit="lb",
             stock_quantity=100,
             min_order_quantity=1,
             is_active=True
@@ -95,7 +95,7 @@ class TestOrdersEndpoints:
             name="Test Product",
             sku="TEST001",
             price=100.0,
-            unit="kg",
+            unit="lb",
             stock_quantity=100
         )
         db.add(product)
@@ -147,7 +147,7 @@ class TestOrdersEndpoints:
             sku="EXP001",
             price=200.0,
             wholesale_price=150.0,
-            unit="kg",
+            unit="lb",
             stock_quantity=100,
             min_order_quantity=1
         )

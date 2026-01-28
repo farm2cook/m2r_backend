@@ -66,9 +66,16 @@ class CustomerBase(BaseModel):
     customer_type: Optional[CustomerType] = CustomerType.DIRECT
     billing_cycle: Optional[BillingCycle] = BillingCycle.IMMEDIATE
     business_name: Optional[str] = None
+    owner_name: Optional[str] = None
     tax_id: Optional[str] = None
     business_description: Optional[str] = None
     stripe_customer_id: Optional[str] = None
+    current_balance: Optional[float] = 0.0
+    wallet_balance: Optional[float] = 0.0
+    wallet_enabled: Optional[bool] = True
+    cycle_start_day: Optional[int] = 1
+    cycle_cutoff_day: Optional[int] = 30
+    payment_due_day: Optional[int] = 5
 
 # Public Registration - Strictly limited
 class CustomerRegister(BaseModel):
@@ -78,6 +85,7 @@ class CustomerRegister(BaseModel):
     phone: Optional[str] = None
     address: Optional[str] = None
     business_name: Optional[str] = None
+    owner_name: Optional[str] = None
     tax_id: Optional[str] = None
     business_description: Optional[str] = None
 
@@ -87,6 +95,7 @@ class CustomerUpdatePartner(BaseModel):
     phone: Optional[str] = None
     address: Optional[str] = None
     business_name: Optional[str] = None
+    owner_name: Optional[str] = None
     tax_id: Optional[str] = None
     business_description: Optional[str] = None
 
@@ -108,6 +117,7 @@ class CustomerUpdateAdmin(BaseModel):
     customer_type: Optional[CustomerType] = None
     billing_cycle: Optional[BillingCycle] = None
     business_name: Optional[str] = None
+    owner_name: Optional[str] = None
     tax_id: Optional[str] = None
     business_description: Optional[str] = None
     credit_limit: Optional[float] = None
@@ -116,6 +126,11 @@ class CustomerUpdateAdmin(BaseModel):
     status: Optional[str] = None
     is_active: Optional[bool] = None
     stripe_customer_id: Optional[str] = None
+    wallet_balance: Optional[float] = None
+    wallet_enabled: Optional[bool] = None
+    cycle_start_day: Optional[int] = None
+    cycle_cutoff_day: Optional[int] = None
+    payment_due_day: Optional[int] = None
 
 # Base for DB internal use
 class CustomerInDBBase(CustomerBase):

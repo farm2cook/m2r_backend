@@ -91,7 +91,7 @@ The platform strictly separates **Internal Management** from **External Business
 
 ### ✅ 6. Subscription / Recurring Orders (User Flow)
 - **Current**: Single manual orders only.
-- **Gap**: "Standing Orders" (e.g., "Send me 50kg of Ground Beef every Tuesday morning automatically").
+- **Gap**: "Standing Orders" (e.g., "Send me 100lb of Ground Beef every Tuesday morning automatically").
 
 ### ✅ 7. Multi-Location Support (Corporate)
 - **Current**: One email = One business address.

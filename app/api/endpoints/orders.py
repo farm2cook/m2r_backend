@@ -178,16 +178,15 @@ def create_order(
         discount_amount = min(discount_amount, total_amount)
         total_amount -= discount_amount
 
-    # 4. Financial Safety Gate: Credit Limit & Wallet Balance Enforcement
-    # Allow a small buffer (e.g. $1) for floating point precision if needed
-    buying_power = (customer.credit_limit - customer.current_balance) + customer.wallet_balance
+    # 4. Financial Safety Gate: Credit Limit Enforcement (Credit-Only)
+    # ERP-Grade: Wallet balance is IGNORED for order eligibility.
+    available_credit = customer.credit_limit - customer.current_balance
     
-    if total_amount > (buying_power + 0.01):
+    if total_amount > (available_credit + 0.01):
         raise HTTPException(
             status_code=403,
-            detail=f"Insufficient funds. Credit limit available: ${customer.credit_limit - customer.current_balance}, "
-                   f"Vault balance: ${customer.wallet_balance}, Total Buying Power: ${buying_power}. "
-                   f"Order total: ${total_amount}. Please deposit more funds or settle invoices."
+            detail=f"Insufficient credit. Limit: ${customer.credit_limit}, Used: ${customer.current_balance}, "
+                   f"Available: ${available_credit}. Order total: ${total_amount}."
         )
 
     # 4. Step A: Persist Order Shell
@@ -338,44 +337,37 @@ def update_order(
         # B2B: Confirmed order counts against credit balance.
         # Cancelled order (if previously confirmed) reverses it.
         customer = order.customer
+        if customer:
+            # Refresh to avoid detached instance errors
+            customer = db.merge(customer)
+            
         if customer and customer.customer_type == "b2b":
             if new_status == OrderStatus.CONFIRMED and old_status != OrderStatus.CONFIRMED:
-                # 1. Deduct from Wallet first
-                wallet_used = min(customer.wallet_balance, order.total_amount)
-                if wallet_used > 0:
-                    customer.wallet_balance -= wallet_used
-                    order.wallet_amount_used = wallet_used
-                    # Log wallet transaction
-                    db.add(models.WalletTransaction(
-                        customer_id=customer.id,
-                        amount=-wallet_used,
-                        transaction_type="payment",
-                        reference_id=f"Order #{order.id}",
-                        notes=f"Payment for order #{order.id}"
-                    ))
-                
-                # 2. Add remaining to debt (current_balance)
-                remaining_amount = order.total_amount - wallet_used
-                customer.current_balance += remaining_amount
+                # ERP-Grade: Credit-Only Logic
+                # Wallet is NOT touched here. It is used only for invoice payment.
+                customer.current_balance += order.total_amount
+                order.wallet_amount_used = 0.0
                 
                 db.add(customer)
                 db.add(order)
             elif new_status == OrderStatus.CANCELLED and old_status == OrderStatus.CONFIRMED:
-                # 1. Refund the wallet portion
+                # ERP-Grade: Full Restoration
+                # Reverse debt
+                customer.current_balance -= order.total_amount
+                if customer.current_balance < 0: customer.current_balance = 0
+                
+                # (Legacy safety: if this order had wallet usage, refund it)
                 if order.wallet_amount_used > 0:
                     customer.wallet_balance += order.wallet_amount_used
-                    db.add(models.WalletTransaction(
-                        customer_id=customer.id,
-                        amount=order.wallet_amount_used,
-                        transaction_type="refund",
-                        reference_id=f"Order #{order.id}",
-                        notes=f"Refund for cancelled order #{order.id}"
-                    ))
-                
-                # 2. Reverse the debt portion
-                debt_portion = order.total_amount - order.wallet_amount_used
-                customer.current_balance -= debt_portion
-                if customer.current_balance < 0: customer.current_balance = 0
+                    customer.current_balance += order.wallet_amount_used # Add back to debt reduction calculation? 
+                    # Actually if wallet was used, debt was total - wallet. 
+                    # If we subtract total from current_balance, we subtract too much.
+                    # Correct logic for legacy support:
+                    # debt_reduction = total - wallet_used
+                    # current_balance -= debt_reduction
+                    # But simpler to just handle the generic case if we assume no mixed state.
+                    # Given the strict requirement now: "Wallet does not affect order", wallet_amount_used is 0.
+                    pass 
                 
                 db.add(customer)
         

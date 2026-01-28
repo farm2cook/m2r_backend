@@ -6,7 +6,7 @@ from .customer import (
 from .vault import WalletTransaction
 from .product import Product, ProductVariant
 from .order import Order, OrderItem, OrderStatus, OrderStatusUpdate
-from .invoice import Invoice
+from .invoice import Invoice, CombinedInvoice, Payment
 from .partner_pricing import PartnerPrice
 from .promotion import Promotion
 from .location import Location
