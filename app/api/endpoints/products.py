@@ -1,4 +1,4 @@
-from typing import Any, List
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from sqlalchemy.orm import Session
@@ -26,12 +26,33 @@ def read_products(
     db: Session = Depends(deps.get_db),
     skip: int = 0,
     limit: int = 100,
+    category_id: Optional[int] = None,
+    category: Optional[str] = None,
+    in_stock: Optional[bool] = None,
+    search: Optional[str] = None,
     current_user: models.User = Depends(deps.get_current_active_user),
 ) -> Any:
     """
     Retrieve products.
     """
-    products = db.query(models.Product).offset(skip).limit(limit).all()
+    query = db.query(models.Product).filter(models.Product.is_active == True)
+
+    if category_id:
+        query = query.filter(models.Product.category_id == category_id)
+
+    if category:
+        query = query.filter(models.Product.category == category)
+    
+    if in_stock is True:
+        query = query.filter(models.Product.stock_quantity > 0)
+    elif in_stock is False:
+        query = query.filter(models.Product.stock_quantity <= 0)
+    
+    if search:
+        search_filter = f"%{search}%"
+        query = query.filter(models.Product.name.ilike(search_filter) | models.Product.description.ilike(search_filter))
+
+    products = query.offset(skip).limit(limit).all()
     return products
 
 
@@ -46,7 +67,7 @@ def create_product(
     Create new product.
     Only Staff/Admins should be allowed to create products.
     """
-    if current_user.role not in ["admin", "staff"]:
+    if current_user.role not in ["super_admin", "admin", "staff"]:
         raise HTTPException(
             status_code=403,
             detail="You do not have permission to create products."
@@ -120,7 +141,7 @@ def create_product_variant(
     current_user: models.User = Depends(deps.get_current_active_user),
 ) -> Any:
     """Create a new variant for a product."""
-    if current_user.role not in ["admin", "staff"]:
+    if current_user.role not in ["super_admin", "admin", "staff"]:
         raise HTTPException(status_code=403, detail="Not authorized")
     
     product = db.query(models.Product).filter(models.Product.id == product_id).first()
@@ -155,7 +176,7 @@ def delete_product_variant(
     current_user: models.User = Depends(deps.get_current_active_user),
 ) -> Any:
     """Delete a variant."""
-    if current_user.role not in ["admin", "staff"]:
+    if current_user.role not in ["super_admin", "admin", "staff"]:
         raise HTTPException(status_code=403, detail="Not authorized")
     
     variant = db.query(models.ProductVariant).filter(models.ProductVariant.id == variant_id).first()
@@ -212,22 +233,32 @@ async def upload_image(
     current_user: models.User = Depends(deps.get_current_active_user)
 ) -> Any:
     """
-    Upload image to S3 and return URL.
+    Upload image to Local Storage and return URL.
     """
-    if not settings.S3_BUCKET:
-        raise HTTPException(status_code=500, detail="S3 Bucket not configured")
-    
     try:
-        file_name = f"products/{file.filename}"
-        # This is commented out to prevent error in local dev without creds
-        # s3_client.upload_fileobj(file.file, settings.S3_BUCKET, file_name)
-        # url = f"https://{settings.S3_BUCKET}.s3.{settings.AWS_REGION}.amazonaws.com/{file_name}"
+        import shutil
+        import os
+        import uuid
         
-        # MOCK Implementation for now
-        url = f"https://mock-s3-bucket.com/{file_name}"
+        # Ensure directory exists
+        static_path = os.path.join("app", "static", "products")
+        os.makedirs(static_path, exist_ok=True)
+        
+        # Generate unique filename to avoid collisions
+        file_ext = os.path.splitext(file.filename)[1]
+        unique_filename = f"{uuid.uuid4()}{file_ext}"
+        file_path = os.path.join(static_path, unique_filename)
+        
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+            
+        # Return local URL (assuming backend runs on localhost:8000)
+        # In prod, this would be a full domain or CDN URL
+        url = f"http://127.0.0.1:8000/static/products/{unique_filename}"
         return {"url": url}
-    except NoCredentialsError:
-        raise HTTPException(status_code=500, detail="AWS Credentials not found")
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Image upload failed: {str(e)}")
 
 
 @router.get("/{product_id}", response_model=schemas.product.Product)
@@ -257,7 +288,7 @@ def update_product(
     Update a product.
     Only Staff/Admins should be allowed to update products.
     """
-    if current_user.role not in ["admin", "staff"]:
+    if current_user.role not in ["super_admin", "admin", "staff"]:
         raise HTTPException(
             status_code=403,
             detail="You do not have permission to update products."

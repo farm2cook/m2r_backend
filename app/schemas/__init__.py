@@ -35,3 +35,5 @@ from .cms import (
     RecipeCreate, RecipeUpdate, RecipeOut
 )
 from .vault import WalletTransaction, WalletTransactionCreate, WalletDeposit, WalletBalance
+from .notification import Notification as NotificationOut, NotificationCreate, NotificationUpdate
+from .menu import Menu, MenuCreate, MenuUpdate

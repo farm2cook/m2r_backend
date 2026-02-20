@@ -9,6 +9,7 @@ class OrderStatus(str, enum.Enum):
     PENDING = "pending"
     CONFIRMED = "confirmed"
     PACKED = "packed"
+    ACCEPTED = "accepted"
     OUT_FOR_DELIVERY = "out_for_delivery"
     DELIVERED = "delivered"
     CANCELLED = "cancelled"
@@ -25,6 +26,9 @@ class Order(Base, TimestampMixin):
     po_number = Column(String(100), nullable=True) # Purchase Order Number
     notes = Column(String(1000), nullable=True)
     wallet_amount_used = Column(Float, default=0.0)
+    delivery_fee = Column(Float, default=0.0)
+    platform_fee = Column(Float, default=0.0)
+    delivery_otp = Column(String(4), nullable=True)
     
     location_id = Column(Integer, ForeignKey("locations.id"), nullable=True)
     promotion_id = Column(Integer, ForeignKey("promotions.id"), nullable=True) # NEW: Link to applied promo
@@ -62,6 +66,7 @@ class OrderItem(Base):
     quantity = Column(Integer, nullable=False)
     unit_price = Column(Float, nullable=False) # Snapshot of price at time of order
     total_price = Column(Float, nullable=False)
+    notes = Column(String(500), nullable=True)
 
     order = relationship("Order", back_populates="items")
     product = relationship("Product")

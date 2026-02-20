@@ -8,6 +8,7 @@ class ShipmentBase(BaseModel):
     tracking_number: Optional[str] = None
     carrier: Optional[str] = None
     status: str = "pending"
+    driver_id: Optional[int] = None # Added driver_id
 
 class ShipmentCreate(ShipmentBase):
     pass

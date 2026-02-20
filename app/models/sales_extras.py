@@ -21,6 +21,9 @@ class Shipment(Base, TimestampMixin):
     delivered_date = Column(DateTime, nullable=True)
     
     order = relationship("Order", back_populates="shipment")
+    
+    driver_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    driver = relationship("User")
 
 class GiftCard(Base, TimestampMixin):
     __tablename__ = "gift_cards"

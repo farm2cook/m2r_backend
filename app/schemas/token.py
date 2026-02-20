@@ -10,3 +10,7 @@ class TokenPayload(BaseModel):
     sub: Optional[str] = None
     exp: Optional[int] = None
     type: Optional[str] = "staff" # staff or partner
+
+class OTPLogin(BaseModel):
+    phone: str
+    otp: str

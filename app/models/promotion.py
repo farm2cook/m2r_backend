@@ -20,3 +20,8 @@ class Promotion(Base, TimestampMixin):
     is_active = Column(Boolean, default=True)
     usage_limit = Column(Integer, nullable=True)
     usage_count = Column(Integer, default=0)
+    
+    # Marketing Features
+    banner_url = Column(String(500), nullable=True)
+    target_type = Column(String(50), default="all") # "product", "category", "all"
+    target_id = Column(Integer, nullable=True) # ID of product or category

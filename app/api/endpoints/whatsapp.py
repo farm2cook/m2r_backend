@@ -16,7 +16,7 @@ from app.services.pricing import pricing_service
 router = APIRouter()
 
 @router.post("/webhook")
-async def whatsapp_webhook(
+def whatsapp_webhook(
     Body: str = Form(...), 
     From: str = Form(...),
     db: Session = Depends(deps.get_db)

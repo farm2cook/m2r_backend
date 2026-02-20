@@ -30,11 +30,22 @@ def read_customers(
     
     if getattr(current_user, "identity_type", None) == "partner":
         query = query.filter(models.Customer.id == current_user.id)
+        customers = query.offset(skip).limit(limit).all()
     else:
         if is_verified is not None:
             query = query.filter(models.Customer.is_verified == is_verified)
             
-    customers = query.offset(skip).limit(limit).all()
+        # Optimization: If email exists in both, make sure own profile is first
+        all_customers = query.offset(skip).limit(limit).all()
+        customers = []
+        # Find self if exists in customer table
+        self_customer = next((c for c in all_customers if c.email == getattr(current_user, "email", None)), None)
+        if self_customer:
+            customers.append(self_customer)
+            customers.extend([c for c in all_customers if c.id != self_customer.id])
+        else:
+            customers = all_customers
+
     return customers
 
 
@@ -448,3 +459,133 @@ def confirm_password_reset(
     db.commit()
     
     return {"message": "Password updated successfully. You can now login with your new password."}
+
+# --- Registration & Approval Flow ---
+
+@router.post("/register", response_model=schemas.customer.Customer)
+def apply_for_account(
+    application: schemas.customer.CustomerApply,
+    db: Session = Depends(deps.get_db)
+):
+    """
+    Public Endpoint: Submit a new business application.
+    Status will be 'submitted' pending admin approval.
+    """
+    # Check existing
+    existing = db.query(models.Customer).filter(models.Customer.email == application.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="An application with this email already exists.")
+    
+    # Create Customer (Placeholder password until approved)
+    customer = models.Customer(
+        name=application.name,
+        email=application.email,
+        phone=application.phone,
+        address=application.address,
+        business_name=application.business_name,
+        owner_name=application.owner_name,
+        tax_id=application.tax_id,
+        business_description=application.business_description,
+        # Store extras in description/notes if model doesn't support them or ignore for now
+        # Creating with status='submitted'
+        status="submitted",
+        is_verified=False,
+        is_active=True,
+        hashed_password=security.get_password_hash("pending_approval_placeholder"), # Placeholder
+        billing_cycle=application.billing_cycle or "weekly",
+        customer_type="b2b"
+    )
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    
+    # Notify Admins (Mock)
+    print(f"🔔 NEW APPLICATION: {customer.business_name} ({customer.email})")
+    
+    return customer
+
+@router.post("/{customer_id}/approve")
+def approve_application(
+    customer_id: int,
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_staff)
+):
+    """
+    Approve a submitted application.
+    1. Generates a random password.
+    2. Updates Customer status to 'verified'.
+    3. Creates a User account for login.
+    4. Returns credentials to Admin (to simulate sending email).
+    """
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    
+    if customer.status == "verified":
+         raise HTTPException(status_code=400, detail="Customer is already verified")
+
+    # 1. Generate Password
+    import secrets
+    import string
+    alphabet = string.ascii_letters + string.digits
+    generated_password = ''.join(secrets.choice(alphabet) for i in range(10))
+    
+    # 2. Update Customer
+    customer.status = "verified"
+    customer.is_verified = True
+    customer.hashed_password = security.get_password_hash(generated_password)
+    
+    # 3. Create User Account (if not exists)
+    from app.core.roles import ROLE_CUSTOMER, get_role_permissions
+    existing_user = db.query(models.User).filter(models.User.email == customer.email).first()
+    
+    if not existing_user:
+        user = models.User(
+            email=customer.email,
+            full_name=customer.name,
+            hashed_password=customer.hashed_password,
+            is_active=True,
+            role=ROLE_CUSTOMER,
+            permissions=get_role_permissions(ROLE_CUSTOMER),
+        )
+        db.add(user)
+    else:
+        # Update existing user if needed (e.g. was inactive)
+        existing_user.hashed_password = customer.hashed_password
+        existing_user.is_active = True
+        
+    db.commit()
+    
+    # 4. Simulate Email Sending
+    print(f"📧 EMAIL SENT TO {customer.email}: Your B2B Account is Approved! Password: {generated_password}")
+    
+    return {
+        "message": "Application approved successfully",
+        "credentials": {
+            "email": customer.email,
+            "password": generated_password
+        }
+    }
+
+@router.post("/{customer_id}/reject")
+def reject_application(
+    customer_id: int,
+    reason: str = Body(..., embed=True),
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_staff)
+):
+    """
+    Reject an application. Status -> 'rejected'.
+    """
+    customer = db.query(models.Customer).filter(models.Customer.id == customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+        
+    customer.status = "rejected"
+    customer.is_active = False
+    
+    db.commit()
+    
+    print(f"🚫 EMAIL SENT TO {customer.email}: Application Rejected. Reason: {reason}")
+    
+    return {"message": "Application rejected"}

@@ -12,6 +12,9 @@ class PromotionBase(BaseModel):
     end_date: Optional[datetime] = None
     is_active: bool = True
     usage_limit: Optional[int] = None
+    banner_url: Optional[str] = None
+    target_type: str = "all"
+    target_id: Optional[int] = None
 
 class PromotionCreate(PromotionBase):
     pass
@@ -26,6 +29,9 @@ class PromotionUpdate(BaseModel):
     end_date: Optional[datetime] = None
     is_active: Optional[bool] = None
     usage_limit: Optional[int] = None
+    banner_url: Optional[str] = None
+    target_type: Optional[str] = None
+    target_id: Optional[int] = None
 
 class PromotionOut(PromotionBase):
     id: int

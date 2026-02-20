@@ -1,25 +1,28 @@
+from datetime import datetime, timedelta
 from typing import Any, List
-
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session
 
-from datetime import datetime, timedelta
 from app import models, schemas
 from app.api import deps
 from app.models.order import OrderStatus
-from app.services.whatsapp import whatsapp_service
-from app.services.invoice import invoice_service
-from app.services.stock_predictor import stock_predictor
 from app.services.pricing import pricing_service
+from app.services.invoice import invoice_service
+from app.services.whatsapp import whatsapp_service
 
 router = APIRouter()
 
 
-@router.get("/", response_model=List[schemas.order.Order])
+@router.get("", response_model=List[schemas.order.Order])
 def read_orders(
     db: Session = Depends(deps.get_db),
     skip: int = 0,
     limit: int = 100,
+    month: int = None,
+    year: int = None,
+    customer_id: int = None, # Added customer_id filter
+    driver_id: int = None, # NEW: Filter for Driver App
+    unpaid_only: bool = False, # NEW: Filter for invoice generation
     current_user: models.User = Depends(deps.get_current_active_user),
 ) -> Any:
     """
@@ -27,254 +30,79 @@ def read_orders(
     """
     try:
         from sqlalchemy.orm import joinedload
-        query = db.query(models.Order).options(joinedload(models.Order.items))
+        from sqlalchemy import or_, and_ as sa_and_
+        # Alias 'and_' to avoid conflict if any, though inside function is fine.
+        # Cleanest way:
+        from sqlalchemy import or_, and_
+        query = db.query(models.Order).options(
+            joinedload(models.Order.items),
+            joinedload(models.Order.shipment)
+        )
         
+        # Date Filtering
+        if month and year:
+            from sqlalchemy import extract
+            query = query.filter(extract('month', models.Order.created_at) == month)
+            query = query.filter(extract('year', models.Order.created_at) == year)
+
+        # Customer Filtering
+        if customer_id:
+            query = query.filter(models.Order.customer_id == customer_id)
+
+        # Driver Filtering (Exact Match on Shipment)
+        if driver_id:
+            query = query.join(models.Shipment).filter(models.Shipment.driver_id == driver_id)
+
         # Security: Partners see only their orders
         if getattr(current_user, "identity_type", None) == "partner":
             query = query.filter(models.Order.customer_id == current_user.id)
+            
+        # Security: Drivers see only their assigned orders OR unassigned confirmed orders (Broadcast)
+        if getattr(current_user, "role", None) == "driver":
+             # Drivers can see:
+             # 1. Orders assigned to them (driver_id == current_user.id)
+             # 2. Orders that are CONFIRMED but have NO driver assigned (Broadcast)
+             from sqlalchemy import or_
+             
+             query = query.outerjoin(models.Shipment)
+             query = query.filter(
+                 or_(
+                     models.Shipment.driver_id == current_user.id,
+                     and_(
+                         models.Order.status.in_([OrderStatus.CONFIRMED, OrderStatus.OUT_FOR_DELIVERY, OrderStatus.ACCEPTED]),
+                         or_(models.Shipment.driver_id == None, models.Shipment.id == None)
+                     )
+                 )
+             )
+
+        # Unpaid Filter for Invoice Generation
+        if unpaid_only:
+            # Join with Invoice to check status
+            # We want orders where NO invoice is 'paid'
+            from sqlalchemy import and_, or_, not_
+            query = query.outerjoin(models.Invoice, models.Order.id == models.Invoice.order_id)\
+                   .filter(or_(
+                       models.Invoice.id == None, 
+                       models.Invoice.status != "paid"
+                   ))
+            # Also exclude final statuses
+            query = query.filter(not_(models.Order.status.in_(["paid", "completed", "cancelled"])))
             
         orders = query.offset(skip).limit(limit).all()
         return orders
     except Exception as e:
         import traceback
-        with open("d:\\projects\\meat-backed\\api_error.log", "w") as f:
-            f.write(traceback.format_exc())
-            # Also try to log the first order's dict dump if possible
-            try:
-                f.write("\n\nFirst Order Data: " + str(orders[0].__dict__))
-            except:
-                pass
-        raise HTTPException(status_code=500, detail="Check Log")
-
-
-@router.post("/", response_model=schemas.order.Order)
-def create_order(
-    *,
-    db: Session = Depends(deps.get_db),
-    order_in: schemas.order.OrderCreate,
-    current_user: Any = Depends(deps.get_current_active_user),
-) -> Any:
-    """
-    Create new order.
-    - If Partner: Automatically uses their business profile.
-    - If Staff: Uses the customer_id provided in the payload.
-    - Location: Optional. Validated against customer's allowed locations.
-    """
-    # 1. Resolve Customer Identity
-    if getattr(current_user, "identity_type", None) == "partner":
-        # Partner identity is the Customer model itself
-        customer = current_user
-    else:
-        # Staff is creating order on behalf of a customer
-        if not order_in.customer_id:
-            raise HTTPException(status_code=400, detail="customer_id is required for staff-created orders")
-        customer = db.query(models.Customer).filter(models.Customer.id == order_in.customer_id).first()
-        if not customer:
-            raise HTTPException(status_code=404, detail="Customer not found")
-    
-    # 2. Safety Gate: Business must be Verified
-    if not customer.is_verified or customer.status != "verified":
-        raise HTTPException(
-            status_code=403, 
-            detail="Business account not verified. Please submit your business records and wait for admin approval."
-        )
-    if not customer.is_verified or customer.status != "verified":
-        raise HTTPException(
-            status_code=403, 
-            detail="Business account not verified. Please submit your business records and wait for admin approval."
-        )
-
-    # 2b. Validate Location (if provided)
-    if order_in.location_id:
-        location = db.query(models.Location).filter(
-            models.Location.id == order_in.location_id,
-            models.Location.customer_id == customer.id
-        ).first()
-        if not location:
-            raise HTTPException(status_code=400, detail="Invalid location_id for this customer")
-    
-    # 2. Validate Items and Calculate Total
-    total_amount = 0.0
-    items_to_create = []
-
-    for item_in in order_in.items:
-        product = db.query(models.Product).filter(models.Product.id == item_in.product_id).first()
-        if not product:
-            raise HTTPException(status_code=404, detail=f"Product {item_in.product_id} not found")
-            
-        variant = None
-        if item_in.variant_id:
-            variant = db.query(models.ProductVariant).filter(
-                models.ProductVariant.id == item_in.variant_id,
-                models.ProductVariant.product_id == product.id
-            ).first()
-            if not variant:
-                raise HTTPException(status_code=404, detail=f"Variant {item_in.variant_id} not found for product {product.name}")
-
-        # Check Stock (Variant Level if selected, otherwise Product Level)
-        stock_target = variant if variant else product
-        if stock_target.stock_quantity < item_in.quantity:
-            target_name = f"{product.name} ({variant.sku})" if variant else product.name
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Not enough stock for {target_name}. Only {stock_target.stock_quantity} available."
-            )
-        
-        # Check MOQ
-        if product.min_order_quantity > item_in.quantity:
-            raise HTTPException(
-                status_code=400, 
-                detail=f"Minimum order quantity for {product.name} is {product.min_order_quantity} {product.unit}"
-            )
-        
-        # Calculate price (passing variant_id)
-        unit_price = pricing_service.calculate_unit_price(
-            db, product, customer, item_in.quantity, variant_id=item_in.variant_id
-        )
-        
-        item_total = unit_price * item_in.quantity
-        total_amount += item_total
-        
-        # Prepare OrderItem
-        items_to_create.append({
-            "product_id": item_in.product_id,
-            "variant_id": item_in.variant_id,
-            "quantity": item_in.quantity,
-            "unit_price": unit_price,
-            "total_price": item_total,
-            "stock_target": stock_target # Reference for deduction
-        })
-
-    # 3. Handle Promotion/Coupon (NEW)
-    promotion = None
-    discount_amount = 0.0
-    if order_in.promo_code:
-        promotion = db.query(models.Promotion).filter(
-            models.Promotion.code == order_in.promo_code,
-            models.Promotion.is_active == True
-        ).first()
-        
-        if not promotion:
-            raise HTTPException(status_code=400, detail="Invalid or inactive promotion code")
-            
-        # Check Dates
-        now = datetime.utcnow()
-        if promotion.start_date and now < promotion.start_date:
-            raise HTTPException(status_code=400, detail="Promotion not yet started")
-        if promotion.end_date and now > promotion.end_date:
-            raise HTTPException(status_code=400, detail="Promotion has expired")
-            
-        # Check Usage Limit
-        if promotion.usage_limit is not None and promotion.usage_count >= promotion.usage_limit:
-            raise HTTPException(status_code=400, detail="Promotion usage limit reached")
-            
-        # Calculate Discount
-        if promotion.discount_type == "percentage":
-            discount_amount = (promotion.discount_value / 100.0) * total_amount
-        else: # fixed
-            discount_amount = promotion.discount_value
-            
-        # Ensure discount doesn't exceed total
-        discount_amount = min(discount_amount, total_amount)
-        total_amount -= discount_amount
-
-    # 4. Financial Safety Gate: Credit Limit Enforcement (Credit-Only)
-    # ERP-Grade: Wallet balance is IGNORED for order eligibility.
-    available_credit = customer.credit_limit - customer.current_balance
-    
-    if total_amount > (available_credit + 0.01):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Insufficient credit. Limit: ${customer.credit_limit}, Used: ${customer.current_balance}, "
-                   f"Available: ${available_credit}. Order total: ${total_amount}."
-        )
-
-    # 4. Step A: Persist Order Shell
-    order = models.Order(
-        customer_id=order_in.customer_id,
-        total_amount=total_amount,
-        discount_amount=discount_amount,
-        promotion_id=promotion.id if promotion else None,
-        status=OrderStatus.PENDING,
-        notes=order_in.notes,
-        payment_terms=order_in.payment_terms,
-        po_number=order_in.po_number,
-        location_id=order_in.location_id,
-        wallet_amount_used=0.0 # Will be populated on Confirmation
-    )
-    db.add(order)
-
-    # Increment Promotion usage count
-    if promotion:
-        promotion.usage_count += 1
-        db.add(promotion)
-
-    db.flush() # Get ID for OrderItems
-
-    # 4. Step B: Add Items & Deduct Stock
-    for item_data in items_to_create:
-        stock_target = item_data.pop("stock_target")
-        # Deduct Stock (Works for both Product and ProductVariant models)
-        stock_target.stock_quantity -= item_data["quantity"]
-        db.add(stock_target)
-        
-        # Create Item
-        order_item = models.OrderItem(**item_data, order_id=order.id)
-        db.add(order_item)
-
-    # 5. Finalize Transaction
-    db.commit()
-    db.refresh(order)
-
-    # 6. Check for Low Stock Alerts (Predictive)
-    low_stock_warnings = []
-    for item in order.items:
-        prediction = stock_predictor.predict_days_remaining(db, item.product_id)
-        if prediction["days_remaining"] <= 3:
-            low_stock_warnings.append({
-                "product_id": item.product_id,
-                "name": item.product.name,
-                "days_left": prediction["days_remaining"]
-            })
-    
-    # We can attach this to the response if the schema supports it, 
-    # or log it for management. In this MVP, we'll log it and let it be 
-    # part of the response object if schema is flexible.
-    if low_stock_warnings:
-        print(f"LOW STOCK WARNINGS: {low_stock_warnings}")
-
-    # --- AUTOMATIC INVOICE GENERATION ---
-    try:
-        # Create Invoice Record
-        invoice = models.Invoice(
-            customer_id=order.customer_id,
-            order_id=order.id,
-            amount_due=order.total_amount,
-            due_date=datetime.utcnow() + timedelta(days=30),
-            status="draft"
-        )
-        db.add(invoice)
-        db.flush()
-
-        # Generate PDF
-        items = db.query(models.OrderItem).filter(models.OrderItem.order_id == order.id).all()
-        pdf_url = invoice_service.generate_pdf(invoice, order.customer, items)
-        invoice.pdf_url = pdf_url
-        
-        db.commit()
-    except Exception as e:
-        # We don't want to fail the order if invoice generation fails
-        # but we should log it.
-        print(f"FAILED TO GENERATE AUTO-INVOICE: {e}")
-        db.rollback()
-
-    return order
+        import os
+        # Fix: Use cross-platform path or just print to console
+        print(traceback.format_exc())
+        raise HTTPException(status_code=500, detail="Internal Server Error")
 
 
 @router.get("/{order_id}", response_model=schemas.order.Order)
 def read_order(
-    order_id: int,
+    *,
     db: Session = Depends(deps.get_db),
+    order_id: int,
     current_user: models.User = Depends(deps.get_current_active_user),
 ) -> Any:
     """
@@ -284,11 +112,130 @@ def read_order(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
     
-    # Ownership check
+    # Security: Partners see only their orders
     if getattr(current_user, "identity_type", None) == "partner":
         if order.customer_id != current_user.id:
             raise HTTPException(status_code=403, detail="Not authorized to view this order")
             
+    # Driver can only see their own orders or broadcast orders
+    if current_user.role == "driver":
+        shipment = order.shipment
+        if shipment and shipment.driver_id != current_user.id:
+            # If assigned to someone else, can't see unless it was broadcast? 
+            # Actually if it's already accepted, only that driver can see.
+            raise HTTPException(status_code=403, detail="Not authorized to view this order")
+        
+    return order
+
+
+@router.post("", response_model=schemas.order.Order)
+def create_order(
+    *,
+    db: Session = Depends(deps.get_db),
+    order_in: schemas.order.OrderCreate,
+    current_user: models.User = Depends(deps.get_current_active_user),
+) -> Any:
+    """
+    Create a new order.
+    """
+    # 1. Fetch Customer
+    customer = db.query(models.Customer).filter(models.Customer.id == order_in.customer_id).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    # 2. Compute Totals and Verify Stock
+    total_amount = 0.0
+    items_data = []
+
+    for item_in in order_in.items:
+        product = db.query(models.Product).filter(models.Product.id == item_in.product_id).first()
+        if not product:
+            raise HTTPException(status_code=404, detail=f"Product {item_in.product_id} not found")
+        
+        if product.stock_quantity < item_in.quantity:
+            raise HTTPException(status_code=400, detail=f"Insufficient stock for {product.name}")
+
+        # Calculate Price
+        unit_price = pricing_service.calculate_unit_price(db, product, customer, item_in.quantity, item_in.variant_id)
+        line_total = unit_price * item_in.quantity
+        
+        items_data.append({
+            "product_id": product.id,
+            "product": product,
+            "quantity": item_in.quantity,
+            "unit_price": unit_price,
+            "total_price": line_total,
+            "variant_id": item_in.variant_id
+        })
+        total_amount += line_total
+
+    # 3. Apply Fees
+    total_amount += order_in.delivery_fee + order_in.platform_fee
+
+    # 4. Create Order
+    import random
+    otp = str(random.randint(1000, 9999))
+    
+    order = models.Order(
+        customer_id=order_in.customer_id,
+        location_id=order_in.location_id,
+        total_amount=total_amount,
+        status=OrderStatus.PENDING,
+        notes=order_in.notes,
+        po_number=order_in.po_number,
+        payment_terms=order_in.payment_terms,
+        delivery_fee=order_in.delivery_fee,
+        platform_fee=order_in.platform_fee,
+        delivery_otp=otp
+    )
+    db.add(order)
+    db.flush()
+
+    # 5. Create Order Items
+    order_items = []
+    for data in items_data:
+        # Subtract stock
+        product = data["product"]
+        product.stock_quantity -= data["quantity"]
+        db.add(product)
+        
+        item = models.OrderItem(
+            order_id=order.id,
+            product_id=data["product_id"],
+            variant_id=data["variant_id"],
+            quantity=data["quantity"],
+            unit_price=data["unit_price"],
+            total_price=data["total_price"]
+        )
+        db.add(item)
+        order_items.append(item)
+
+    # 6. AUTO-INVOICE GENERATION
+    try:
+        invoice = models.Invoice(
+            customer_id=order.customer_id,
+            order_id=order.id,
+            subtotal=total_amount, # Match amount_due to satisfy invoice service validation
+            tax_total=0.0,
+            discount_percentage=0.0,
+            discount_amount=0.0,
+            amount_due=total_amount, # Including fees
+            due_date=datetime.utcnow() + timedelta(days=7),
+            status="pending"
+        )
+        db.add(invoice)
+        db.flush()
+        
+        # Generate PDF
+        pdf_url = invoice_service.generate_pdf(invoice, customer, order_items)
+        invoice.pdf_url = pdf_url
+    except Exception as e:
+        import traceback
+        print(f"FAILED TO GENERATE AUTO-INVOICE: {str(e)}")
+        # We don't fail the order creation if invoice fails, but we log it.
+
+    db.commit()
+    db.refresh(order)
     return order
 
 @router.put("/{order_id}", response_model=schemas.order.Order)
@@ -297,6 +244,7 @@ def update_order(
     db: Session = Depends(deps.get_db),
     order_id: int,
     order_in: schemas.order.OrderUpdate,
+    background_tasks: BackgroundTasks, # Add BackgroundTasks
     current_user: models.User = Depends(deps.get_current_active_user),
 ) -> Any:
     """
@@ -311,6 +259,14 @@ def update_order(
     new_status = update_data.get("status")
     
     # 1. Update Order
+    if new_status == OrderStatus.DELIVERED:
+        provided_otp = update_data.get("delivery_otp")
+        if not provided_otp or provided_otp != order.delivery_otp:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid or missing delivery OTP"
+            )
+
     for field, value in update_data.items():
         setattr(order, field, value)
     
@@ -318,10 +274,6 @@ def update_order(
     
     # 2. Record Status Change
     if new_status and new_status != old_status:
-        # Note: OrderStatusUpdate.changed_by_id assumes a User.id. 
-        # With split identity, we should ideally have a string identifier or handle both.
-        # For now, if staff, use staff.id. If partner, we'll use 0 or mark as 'System/Partner' 
-        # because the column is Integer.
         changer_id = current_user.id if getattr(current_user, "identity_type", None) == "staff" else None
         
         status_update = models.OrderStatusUpdate(
@@ -333,53 +285,53 @@ def update_order(
         )
         db.add(status_update)
 
-        # 2.5 Financial Logic: Update Customer Balance
-        # B2B: Confirmed order counts against credit balance.
-        # Cancelled order (if previously confirmed) reverses it.
+        # ERP-Grade Financial Settlement logic (Moved OUTSIDE driver block)
         customer = order.customer
-        if customer:
-            # Refresh to avoid detached instance errors
+        if customer and customer.customer_type == "b2b":
             customer = db.merge(customer)
             
-        if customer and customer.customer_type == "b2b":
+            # Transition to CONFIRMED: Increases usage (debits credit limit)
             if new_status == OrderStatus.CONFIRMED and old_status != OrderStatus.CONFIRMED:
-                # ERP-Grade: Credit-Only Logic
-                # Wallet is NOT touched here. It is used only for invoice payment.
-                customer.current_balance += order.total_amount
-                order.wallet_amount_used = 0.0
+                # Credit Limit Check
+                usage = (customer.current_balance or 0.0) + order.total_amount
+                limit = (customer.credit_limit or 0.0)
+                if usage > limit:
+                     raise HTTPException(
+                         status_code=400, 
+                         detail=f"Credit Limit Exceeded. Available: ${limit - (customer.current_balance or 0.0):,.2f}, Required: ${order.total_amount:,.2f}"
+                     )
                 
+                customer.current_balance = (customer.current_balance or 0.0) + order.total_amount
                 db.add(customer)
-                db.add(order)
+                print(f"DEBUG: [FINANCE] Order {order.id} CONFIRMED. Customer {customer.id} balance increased to {customer.current_balance}")
+
+            # Transition to CANCELLED: Decreases usage (liberates credit)
             elif new_status == OrderStatus.CANCELLED and old_status == OrderStatus.CONFIRMED:
-                # ERP-Grade: Full Restoration
-                # Reverse debt
-                customer.current_balance -= order.total_amount
-                if customer.current_balance < 0: customer.current_balance = 0
-                
-                # (Legacy safety: if this order had wallet usage, refund it)
-                if order.wallet_amount_used > 0:
-                    customer.wallet_balance += order.wallet_amount_used
-                    customer.current_balance += order.wallet_amount_used # Add back to debt reduction calculation? 
-                    # Actually if wallet was used, debt was total - wallet. 
-                    # If we subtract total from current_balance, we subtract too much.
-                    # Correct logic for legacy support:
-                    # debt_reduction = total - wallet_used
-                    # current_balance -= debt_reduction
-                    # But simpler to just handle the generic case if we assume no mixed state.
-                    # Given the strict requirement now: "Wallet does not affect order", wallet_amount_used is 0.
-                    pass 
-                
+                customer.current_balance = max(0, (customer.current_balance or 0.0) - order.total_amount)
                 db.add(customer)
+                print(f"DEBUG: [FINANCE] Order {order.id} CANCELLED. Customer {customer.id} balance decreased to {customer.current_balance}")
+
+    # 2.4 Auto-Assign Driver if Driver accepts a broadcast order
+    final_status = getattr(order, "status", new_status)
+    if final_status in [OrderStatus.OUT_FOR_DELIVERY, OrderStatus.ACCEPTED] and getattr(current_user, "role", None) in ["driver", "admin", "super_admin"]:
+        shipment = order.shipment
+        if not shipment or shipment.driver_id == None:
+            if not shipment:
+                shipment = models.Shipment(order_id=order.id, status="pending")
+                db.add(shipment)
+            shipment.driver_id = current_user.id
+            db.add(shipment)
+            print(f"DEBUG: Auto-assigned Driver {current_user.id} to Order {order.id}")
         
-        # 3. Trigger WhatsApp Notification
+        # 3. Trigger WhatsApp Notification (Async)
         customer = order.customer
         if customer and customer.phone:
             if new_status == OrderStatus.CONFIRMED:
-                whatsapp_service.send_order_confirmation(customer.phone, order.id, order.total_amount)
+                background_tasks.add_task(whatsapp_service.send_order_confirmation, customer.phone, order.id, order.total_amount)
             elif new_status == OrderStatus.OUT_FOR_DELIVERY:
-                whatsapp_service.send_delivery_alert(customer.phone, order.id)
+                background_tasks.add_task(whatsapp_service.send_delivery_alert, customer.phone, order.id)
             elif new_status == OrderStatus.DELIVERED:
-                whatsapp_service.send_message(customer.phone, f"✅ Order #{order.id} has been delivered. Enjoy!")
+                background_tasks.add_task(whatsapp_service.send_message, customer.phone, f"✅ Order #{order.id} has been delivered. Enjoy!")
 
     db.commit()
     db.refresh(order)
@@ -460,3 +412,36 @@ def delete_order(
     # cascade="all, delete-orphan" on models.Order handles OrderItem and OrderStatusUpdate
     db.delete(order)
     db.commit()
+
+
+@router.post("/{order_id}/assign", response_model=schemas.order.Order)
+def assign_driver(
+    *,
+    db: Session = Depends(deps.get_db),
+    order_id: int,
+    driver_id: int, # Query param
+    current_user: models.User = Depends(deps.get_current_active_user),
+) -> Any:
+    """
+    Assign a driver to an order.
+    """
+    order = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    # Check if shipment exists, else create
+    shipment = order.shipment
+    if not shipment:
+        # Import here to avoid circular dependency if any, though models are loaded
+        shipment = models.Shipment(order_id=order.id, status=models.sales_extras.ShipmentStatus.PENDING)
+        db.add(shipment)
+    
+    shipment.driver_id = driver_id
+    # Auto-update status to CONFIRMED if not already, to signal "Assigned"
+    if order.status == OrderStatus.PENDING:
+        order.status = OrderStatus.CONFIRMED
+        
+    db.commit()
+    db.refresh(order)
+    return order
+

@@ -4,10 +4,11 @@ from pydantic import BaseModel
 from app.models.order import OrderStatus
 from app.schemas.customer import Customer as CustomerSchema
 from app.schemas.product import Product as ProductSchema
+from app.schemas.sales_extras import ShipmentOut
 
 # Shared properties
 class OrderItemBase(BaseModel):
-    product_id: int
+    product_id: Optional[int] = None
     variant_id: Optional[int] = None # NEW: Selected variant
     quantity: int
 
@@ -41,6 +42,8 @@ class OrderBase(BaseModel):
     notes: Optional[str] = None
     payment_terms: Optional[str] = None
     po_number: Optional[str] = None
+    delivery_fee: float = 0.0
+    platform_fee: float = 0.0
 
 class OrderCreate(OrderBase):
     items: List[OrderItemCreate]
@@ -52,20 +55,25 @@ class OrderUpdate(BaseModel):
     payment_terms: Optional[str] = None
     po_number: Optional[str] = None
     notes: Optional[str] = None
+    delivery_otp: Optional[str] = None
 
 class OrderInDBBase(OrderBase):
     id: int
     total_amount: float
     promotion_id: Optional[int] = None # NEW
-    discount_amount: float = 0.0 # NEW
-    wallet_amount_used: float = 0.0
+    discount_amount: Optional[float] = 0.0 # NEW
+    wallet_amount_used: Optional[float] = 0.0
+    delivery_fee: Optional[float] = 0.0
+    platform_fee: Optional[float] = 0.0
     status: OrderStatus
     created_at: datetime
     updated_at: datetime
     payment_status: Optional[str]
     items: List[OrderItem] = []
     customer: Optional[CustomerSchema] = None
+    shipment: Optional[ShipmentOut] = None # CORRECTED: Use ShipmentOut for proper serialization
     status_updates: List[OrderStatusUpdate] = []
+    delivery_otp: Optional[str] = None
 
     class Config:
         from_attributes = True

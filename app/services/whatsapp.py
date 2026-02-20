@@ -10,9 +10,9 @@ class WhatsAppService:
             settings.TWILIO_ACCOUNT_SID,
             settings.TWILIO_AUTH_TOKEN,
             settings.TWILIO_WHATSAPP_NUMBER
-        ])
+        ]) and "mock" not in settings.TWILIO_ACCOUNT_SID.lower()
         if self.enabled:
-            self.client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN)
+            self.client = Client(settings.TWILIO_ACCOUNT_SID, settings.TWILIO_AUTH_TOKEN, timeout=10)
             self.from_number = f"whatsapp:{settings.TWILIO_WHATSAPP_NUMBER}"
         else:
             logger.warning("Twilio credentials missing. WhatsApp Service is in mock mode.")

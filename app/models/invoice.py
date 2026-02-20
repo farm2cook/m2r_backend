@@ -21,6 +21,13 @@ class Invoice(Base, TimestampMixin):
     discount_amount = Column(Float, default=0.0)
     subtotal = Column(Float, default=0.0)
     tax_total = Column(Float, default=0.0)
+    
+    # New Dynamic Fields
+    invoice_date = Column(DateTime, default=datetime.utcnow)
+    terms = Column(String(100), nullable=True) # e.g., "Net 7", "Due on Receipt"
+    subject = Column(String(500), nullable=True)
+    salesperson_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    notes = Column(Text, nullable=True)
 
     customer = relationship("Customer", back_populates="invoices")
     order = relationship("Order", back_populates="invoices")
@@ -62,4 +69,17 @@ class Payment(Base, TimestampMixin):
 
     customer = relationship("Customer")
     combined_invoice = relationship("CombinedInvoice", back_populates="payments")
+    invoice = relationship("Invoice")
+
+class CreditNote(Base, TimestampMixin):
+    __tablename__ = "credit_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), index=True)
+    invoice_id = Column(Integer, ForeignKey("invoices.id"), index=True, nullable=True)
+    amount = Column(Float, nullable=False)
+    reason = Column(Text, nullable=True)
+    status = Column(String(50), default="issued") # issued, applied, voided
+    
+    customer = relationship("Customer")
     invoice = relationship("Invoice")

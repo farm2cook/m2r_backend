@@ -16,3 +16,4 @@ from app.models.partner_pricing import PartnerPrice # noqa
 from app.models.sales_extras import Shipment, GiftCard # noqa
 from app.models.cms import WebPage, BlogPost, Recipe # noqa
 from app.models.menu import Menu # noqa
+from app.models.notification import Notification # noqa

@@ -4,8 +4,9 @@ Application Configuration
 from typing import List, Optional
 try:
     from pydantic_settings import BaseSettings
+    from pydantic import field_validator, validator
 except ImportError:
-    from pydantic import BaseSettings
+    from pydantic import BaseSettings, validator, field_validator
 
 
 class Settings(BaseSettings):
@@ -15,12 +16,57 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
 
     # Database (explicit)
-    DB_HOST: str
-    DB_PORT: int
-    DB_NAME: str
-    DB_USER: str
-    DB_PASSWORD: str
-    DATABASE_URL: str
+    # Database (explicit - Optional if DATABASE_URL is set)
+    DB_HOST: Optional[str] = None
+    DB_PORT: Optional[int] = None
+    DB_NAME: Optional[str] = None
+    DB_USER: Optional[str] = None
+    DB_PASSWORD: Optional[str] = None
+    DATABASE_URL: Optional[str] = None
+
+    @property
+    def SQLALCHEMY_DATABASE_URI(self) -> str:
+        return self.DATABASE_URL
+
+    @classmethod
+    def parse_db_port(cls, v):
+        if v == "" or v is None:
+            return None
+        return int(v)
+
+    # Use validator for Pydantic v1/v2 compatibility
+    try:
+        from pydantic import validator
+        _validate_db_port = validator("DB_PORT", pre=True, allow_reuse=True)(parse_db_port)
+        
+        @validator("DATABASE_URL", pre=True, allow_reuse=True)
+        def assemble_db_connection(cls, v: Optional[str], values: dict) -> str:
+            if isinstance(v, str) and v.strip().startswith("postgres"):
+                return v
+            
+            # Fallback: Build from components
+            return str(
+                f"postgresql://{values.get('DB_USER')}:{values.get('DB_PASSWORD')}"
+                f"@{values.get('DB_HOST')}:{values.get('DB_PORT') or 5432}/{values.get('DB_NAME')}"
+            )
+
+    except ImportError:
+        from pydantic import field_validator
+        @field_validator("DB_PORT", mode="before")
+        def validate_db_port(cls, v):
+            return cls.parse_db_port(v)
+
+        @field_validator("DATABASE_URL", mode="before")
+        def assemble_db_connection(cls, v: Optional[str], info) -> str:
+            if isinstance(v, str) and v.strip().startswith("postgres"):
+                return v
+                
+            # Fallback: Build from components
+            values = info.data
+            return str(
+                f"postgresql://{values.get('DB_USER')}:{values.get('DB_PASSWORD')}"
+                f"@{values.get('DB_HOST')}:{values.get('DB_PORT') or 5432}/{values.get('DB_NAME')}"
+            )
 
     # Security
     SECRET_KEY: str

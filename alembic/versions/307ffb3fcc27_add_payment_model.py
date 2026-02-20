@@ -37,7 +37,10 @@ def upgrade():
     op.create_index(op.f('ix_payments_combined_invoice_id'), 'payments', ['combined_invoice_id'], unique=False)
     op.create_index(op.f('ix_payments_customer_id'), 'payments', ['customer_id'], unique=False)
     op.create_index(op.f('ix_payments_id'), 'payments', ['id'], unique=False)
-    op.drop_table('transactions')
+    conn = op.get_bind()
+    inspector = sa.inspect(conn)
+    if 'transactions' in inspector.get_table_names():
+        op.drop_table('transactions')
     op.alter_column('combined_invoices', 'customer_id',
                existing_type=sa.INTEGER(),
                nullable=True)

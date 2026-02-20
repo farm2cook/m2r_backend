@@ -132,6 +132,11 @@ def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if user.id == current_user.id:
         raise HTTPException(status_code=400, detail="Users cannot delete themselves")
+    
+    # Protect Original Super Admin
+    if user.email == "laxmanlaxman1629@gmail.com":
+        raise HTTPException(status_code=403, detail="Cannot delete the Original Super Admin.")
+
     db.delete(user)
     db.commit()
     return user

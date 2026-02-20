@@ -89,6 +89,20 @@ class CustomerRegister(BaseModel):
     tax_id: Optional[str] = None
     business_description: Optional[str] = None
 
+# Public Application (No Password - Admin generates it)
+class CustomerApply(BaseModel):
+    name: str
+    email: EmailStr
+    phone: str
+    address: str
+    business_name: str
+    owner_name: Optional[str] = None
+    tax_id: str
+    business_description: Optional[str] = None
+    years_in_business: Optional[str] = None
+    business_type: Optional[str] = None
+    billing_cycle: Optional[BillingCycle] = 'weekly'
+
 # Partner Update - Limited (No credit_limit, wallet_balance, status, etc.)
 class CustomerUpdatePartner(BaseModel):
     name: Optional[str] = None
@@ -135,12 +149,12 @@ class CustomerUpdateAdmin(BaseModel):
 # Base for DB internal use
 class CustomerInDBBase(CustomerBase):
     id: Optional[int] = None
-    credit_limit: float = 0.0
-    current_balance: float = 0.0
-    wallet_balance: float = 0.0
-    is_verified: bool = False
-    status: str = "draft"
-    is_active: bool = True
+    credit_limit: Optional[float] = 0.0
+    current_balance: Optional[float] = 0.0
+    wallet_balance: Optional[float] = 0.0
+    is_verified: Optional[bool] = False
+    status: Optional[str] = "draft"
+    is_active: Optional[bool] = True
     membership: Optional[Membership] = None
     created_at: Optional[datetime.datetime] = None
     updated_at: Optional[datetime.datetime] = None

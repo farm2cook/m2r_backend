@@ -19,15 +19,25 @@ app = FastAPI(
 # Set up CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):.*",
-    allow_credentials=False,
+    allow_origins=["*"], # In production, set this to specific domains
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 # Include API router
+# Include API router
 app.include_router(api_router, prefix=settings.API_V1_STR)
+
+from fastapi.staticfiles import StaticFiles
+import os
+
+# Mount static directory for local image serving
+# Mount static directory for local image serving
+static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
+if not os.path.exists(static_dir):
+    os.makedirs(static_dir)
+app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 @app.get("/")
 async def root():

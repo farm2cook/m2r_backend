@@ -11,7 +11,7 @@ class AIExtractorService:
     def __init__(self):
         self.enabled = bool(settings.GROQ_API_KEY)
         if self.enabled:
-            self.client = Groq(api_key=settings.GROQ_API_KEY)
+            self.client = Groq(api_key=settings.GROQ_API_KEY, timeout=10.0)
             self.model = "llama-3.3-70b-versatile"
         else:
             logger.warning("GROQ_API_KEY missing. AI Extractor is disabled.")
