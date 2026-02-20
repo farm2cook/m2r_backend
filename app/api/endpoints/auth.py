@@ -44,8 +44,8 @@ async def login(
     if not identity_type or identity_type == "staff":
         staff = db.query(models.User).filter(models.User.email == username).first()
         
-        # Support Driver OTP Login (Mobile: 9154345918 / OTP: 1234)
-        is_driver_otp = (username == "9154345918" and password == "1234")
+        # Support Driver OTP Login (Mobile: 9154345918 / OTP: 9640)
+        is_driver_otp = (username == "9154345918" and password == "9640")
         
         if staff and (security.verify_password(password, staff.hashed_password) or is_driver_otp):
             if not staff.is_active:

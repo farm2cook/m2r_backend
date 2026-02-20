@@ -13,7 +13,7 @@ def create_driver_user():
     db = SessionLocal()
     try:
         email = "9154345918"  # Using phone number as email/username
-        password = "laxman123"
+        password = "9640"
         full_name = "Laxman Driver"
         role = "driver"
 
