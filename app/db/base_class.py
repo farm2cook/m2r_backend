@@ -13,5 +13,5 @@ class Base:
         return cls.__name__.lower() + "s"
 
 class TimestampMixin:
-    created_at = Column(DateTime, default=func.now(), nullable=False)
+    created_at = Column(DateTime, default=func.now(), nullable=False, index=True)
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now(), nullable=False)

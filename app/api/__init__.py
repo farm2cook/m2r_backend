@@ -6,7 +6,8 @@ from fastapi import APIRouter
 from app.api.endpoints import (
     auth, users, products, orders, customers, invoices, payments, 
     whatsapp, locations, catalog, sales, promotions, cms, settings, 
-    reports, partner_pricing, analytics, test_history, vault, notifications, categories, menus
+    reports, partner_pricing, analytics, test_history, vault, notifications, categories, menus,
+    customer_groups
 )
 
 api_router = APIRouter()
@@ -14,6 +15,7 @@ api_router = APIRouter()
 api_router.include_router(auth.router, prefix="/auth", tags=["authentication"])
 api_router.include_router(users.router, prefix="/users", tags=["users"])
 api_router.include_router(customers.router, prefix="/customers", tags=["customers"])
+api_router.include_router(customer_groups.router, prefix="/customer-groups", tags=["customer-groups"])
 api_router.include_router(products.router, prefix="/products", tags=["products"])
 api_router.include_router(orders.router, prefix="/orders", tags=["orders"])
 api_router.include_router(invoices.router, prefix="/invoices", tags=["invoices"])

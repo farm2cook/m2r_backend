@@ -76,6 +76,7 @@ class CustomerBase(BaseModel):
     cycle_start_day: Optional[int] = 1
     cycle_cutoff_day: Optional[int] = 30
     payment_due_day: Optional[int] = 5
+    group_id: Optional[int] = None
 
 # Public Registration - Strictly limited
 class CustomerRegister(BaseModel):
@@ -193,3 +194,17 @@ class PasswordResetConfirm(BaseModel):
         if "new_password" in info.data and v != info.data["new_password"]:
             raise ValueError("Passwords do not match")
         return v
+
+# --- Bulk Import Schemas ---
+class CustomerBulkImport(BaseModel):
+    name: str
+    email: str 
+    phone: Optional[str] = None
+    business_name: Optional[str] = None
+    customer_type: Optional[str] = "b2b"
+
+class CustomerBulkImportResult(BaseModel):
+    successful: int
+    failed: int
+    errors: List[str]
+

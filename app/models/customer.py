@@ -35,7 +35,7 @@ class Customer(Base, TimestampMixin):
     credit_limit = Column(Float, default=0.0)
     current_balance = Column(Float, default=0.0)
     is_verified = Column(Boolean, default=False)
-    status = Column(String(50), default="draft")  # draft, submitted, verified, suspended
+    status = Column(String(50), default="draft", index=True)  # draft, submitted, verified, suspended
 
     business_name = Column(String(255), index=True, nullable=True)
     owner_name = Column(String(255), nullable=True)
@@ -59,10 +59,14 @@ class Customer(Base, TimestampMixin):
     # Invoice Generation Tracking
     last_combined_invoice_date = Column(Date, nullable=True)  # Track last combined invoice generation
 
+    # Group Association
+    group_id = Column(Integer, ForeignKey("customer_groups.id"), nullable=True)
+
     orders = relationship("Order", back_populates="customer")
     invoices = relationship("Invoice", back_populates="customer")
     membership = relationship("Membership", uselist=False, back_populates="customer")
     locations = relationship("Location", back_populates="customer", cascade="all, delete-orphan")
+    group = relationship("CustomerGroup", back_populates="customers")
 
 
 class MembershipPlan(Base, TimestampMixin):

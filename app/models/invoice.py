@@ -9,11 +9,11 @@ class Invoice(Base, TimestampMixin):
     __tablename__ = "invoices"
     
     id = Column(Integer, primary_key=True, index=True)
-    customer_id = Column(Integer, ForeignKey("customers.id"))
-    order_id = Column(Integer, ForeignKey("orders.id"), nullable=True) # Nullable for consolidated invoices
+    customer_id = Column(Integer, ForeignKey("customers.id"), index=True)
+    order_id = Column(Integer, ForeignKey("orders.id"), nullable=True, index=True) # Nullable for consolidated invoices
     amount_due = Column(Float, nullable=False)
     due_date = Column(DateTime, nullable=False)
-    status = Column(String(50), default="draft") # draft, sent, paid, overdue, void
+    status = Column(String(50), default="draft", index=True) # draft, sent, paid, overdue, void
     pdf_url = Column(String(500), nullable=True)
     stripe_invoice_id = Column(String(255), nullable=True)
     combined_invoice_id = Column(Integer, ForeignKey("combined_invoices.id"), nullable=True)

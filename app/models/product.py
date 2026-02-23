@@ -22,7 +22,7 @@ class Product(Base, TimestampMixin):
     wholesale_price = Column(Float, nullable=True) # B2B price
     sku = Column(String(100), unique=True, index=True)
     image_url = Column(String(500), nullable=True)
-    stock_quantity = Column(Integer, default=0)
+    stock_quantity = Column(Integer, default=0, index=True)
     unit = Column(String(50), default="unit") # lbs, unit, box, etc.
     min_order_quantity = Column(Integer, default=1) # MOQ
     volume_tiers = Column(JSON, nullable=True) # e.g. {"10": 40.0, "50": 35.0}

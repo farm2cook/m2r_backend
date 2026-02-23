@@ -13,16 +13,16 @@ class ShipmentStatus(str, enum.Enum):
 class Shipment(Base, TimestampMixin):
     __tablename__ = "shipments"
     id = Column(Integer, primary_key=True, index=True)
-    order_id = Column(Integer, ForeignKey("orders.id"))
+    order_id = Column(Integer, ForeignKey("orders.id"), index=True)
     tracking_number = Column(String(255), index=True, nullable=True)
     carrier = Column(String(100), nullable=True)
-    status = Column(String(50), default=ShipmentStatus.PENDING)
+    status = Column(String(50), default=ShipmentStatus.PENDING, index=True)
     shipped_date = Column(DateTime, nullable=True)
     delivered_date = Column(DateTime, nullable=True)
     
     order = relationship("Order", back_populates="shipment")
     
-    driver_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    driver_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     driver = relationship("User")
 
 class GiftCard(Base, TimestampMixin):

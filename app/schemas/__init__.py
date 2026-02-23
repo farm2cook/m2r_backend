@@ -6,6 +6,9 @@ from .customer import (
     MembershipPlan, MembershipPlanCreate, MembershipPlanUpdate,
     PasswordResetRequest, PasswordResetConfirm
 )
+from .customer_group import (
+    CustomerGroup, CustomerGroupCreate, CustomerGroupUpdate, CustomerGroupInDBBase
+)
 from .product import (
     Product, ProductCreate, ProductUpdate,
     ProductVariant, ProductVariantCreate, ProductVariantUpdate

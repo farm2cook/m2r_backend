@@ -29,15 +29,15 @@ def read_orders(
     Retrieve orders.
     """
     try:
-        from sqlalchemy.orm import joinedload
+        from sqlalchemy.orm import joinedload, selectinload
         from sqlalchemy import or_, and_ as sa_and_
         # Alias 'and_' to avoid conflict if any, though inside function is fine.
         # Cleanest way:
         from sqlalchemy import or_, and_
         query = db.query(models.Order).options(
-            joinedload(models.Order.items),
-            joinedload(models.Order.shipment)
-        )
+            joinedload(models.Order.shipment),
+            selectinload(models.Order.items)
+        ).order_by(models.Order.created_at.desc())
         
         # Date Filtering
         if month and year:

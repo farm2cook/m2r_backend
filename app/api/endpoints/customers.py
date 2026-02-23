@@ -589,3 +589,80 @@ def reject_application(
     print(f"🚫 EMAIL SENT TO {customer.email}: Application Rejected. Reason: {reason}")
     
     return {"message": "Application rejected"}
+
+@router.post("/bulk-import", response_model=schemas.customer.CustomerBulkImportResult)
+def bulk_import_customers(
+    *,
+    db: Session = Depends(deps.get_db),
+    customers_in: List[schemas.customer.CustomerBulkImport],
+    current_user: models.User = Depends(deps.get_current_active_staff)
+) -> Any:
+    """
+    Bulk import customers from CSV (Staff Only).
+    Matches by email or phone. Updates if exists, creates if not.
+    """
+    successful = 0
+    failed = 0
+    errors = []
+
+    for idx, c_in in enumerate(customers_in):
+        try:
+            # Check existing by email or phone
+            customer = None
+            if c_in.email:
+                customer = db.query(models.Customer).filter(models.Customer.email == c_in.email).first()
+            
+            if not customer and c_in.phone:
+                customer = db.query(models.Customer).filter(models.Customer.phone == c_in.phone).first()
+
+            if customer:
+                # Update existing
+                customer.name = c_in.name or customer.name
+                if c_in.email:
+                    customer.email = c_in.email
+                if c_in.phone:
+                    customer.phone = c_in.phone
+                if c_in.business_name:
+                    customer.business_name = c_in.business_name
+                if c_in.customer_type:
+                    customer.customer_type = c_in.customer_type
+                
+                db.add(customer)
+                successful += 1
+            else:
+                # Create new
+                pwd = security.get_password_hash("default_password_pending_reset")
+                new_customer = models.Customer(
+                    name=c_in.name,
+                    email=c_in.email,
+                    phone=c_in.phone,
+                    business_name=c_in.business_name,
+                    customer_type=c_in.customer_type or "b2b",
+                    hashed_password=pwd,
+                    status="verified",
+                    is_verified=True,
+                    is_active=True,
+                )
+                db.add(new_customer)
+                # Let's flush instead of commit on every row to catch DB errors per row if strict, 
+                # but adding to session is fine for a final commit
+                successful += 1
+        except Exception as e:
+            failed += 1
+            errors.append(f"Row {idx+1} ({c_in.email}): {str(e)}")
+
+    try:
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        return schemas.customer.CustomerBulkImportResult(
+            successful=0, 
+            failed=len(customers_in), 
+            errors=[f"Database commit error: {str(e)}"]
+        )
+        
+    return schemas.customer.CustomerBulkImportResult(
+        successful=successful,
+        failed=failed,
+        errors=errors
+    )

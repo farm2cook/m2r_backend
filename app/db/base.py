@@ -2,8 +2,9 @@
 # imported by Alembic
 from app.db.base_class import Base  # noqa
 from app.models.user import User  # noqa
-from app.models.customer import Customer, Membership, MembershipPlan  # noqa
-from app.models.promotion import Promotion  # noqa
+from app.models.customer import Customer, Membership, MembershipPlan
+from app.models.customer_group import CustomerGroup
+from app.models.promotion import Promotion
 from app.models.cms import WebPage, BlogPost, Recipe  # noqa
 from app.models.settings import Configuration, ShippingMethod, DeliveryZone  # noqa
 # New Models

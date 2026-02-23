@@ -11,22 +11,59 @@ from app.models.user import User
 
 router = APIRouter()
 
+from cachetools import TTLCache
+from app.models.invoice import Invoice
+from app.models.order import OrderItem
+
+# Simple in-memory cache for report summary (30-second TTL)
+report_cache = TTLCache(maxsize=1, ttl=30)
+
 @router.get("/summary", response_model=Dict[str, Any])
-def get_reports_summary(db: Session = Depends(deps.get_db)):
+def get_reports_summary(
+    db: Session = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_active_user)
+):
     """
     Get aggregated report data for the admin panel.
-    Optimized: Consolidated multiple counts and sums into fewer queries.
+    Optimized: Consolidated multiple counts and sums into fewer queries and added caching.
     """
-    # Financials
-    total_sales = db.query(func.sum(Order.total_amount)).filter(Order.status != "cancelled").scalar() or 0.0
-    order_count = db.query(func.count(Order.id)).filter(Order.status != "cancelled").scalar() or 0
+    # Check cache first
+    cache_key = "summary"
+    if cache_key in report_cache:
+        return report_cache[cache_key]
+
+    # Consolidated Order Metrics
+    order_metrics = db.query(
+        func.sum(Order.total_amount).filter(Order.status != "cancelled").label("total_sales"),
+        func.count(Order.id).filter(Order.status != "cancelled").label("order_count"),
+        func.count(Order.id).filter(Order.status.in_(["shipped", "out_for_delivery"])).label("active_deliveries"),
+        func.count(Order.id).filter(Order.status == "delivered").label("fulfilled_orders"),
+        func.count(Order.id).filter(Order.status == "pending").label("orders_pending"),
+        func.count(Order.id).filter(Order.status.in_(["out_for_delivery", "shipped"])).label("orders_in_delivery")
+    ).first()
+
+    total_sales = order_metrics.total_sales or 0.0
+    order_count = order_metrics.order_count or 0
+    active_deliveries_count = order_metrics.active_deliveries or 0
+    fulfilled_orders = order_metrics.fulfilled_orders or 0
+    orders_pending = order_metrics.orders_pending or 0
+    orders_in_delivery = order_metrics.orders_in_delivery or 0
     
-    # Counts
-    product_count = db.query(func.count(Product.id)).scalar() or 0
-    customer_count = db.query(func.count(Customer.id)).scalar() or 0
-    
-    # --- New Metrics ---
-    from app.models.invoice import Invoice
+    # Consolidated Product Metrics
+    product_metrics = db.query(
+        func.count(Product.id).label("total"),
+        func.count(Product.id).filter(Product.stock_quantity <= 10).label("low_stock")
+    ).first()
+    product_count = product_metrics.total or 0
+    low_stock_count = product_metrics.low_stock or 0
+
+    # Consolidated Customer Metrics
+    customer_metrics = db.query(
+        func.count(Customer.id).label("total"),
+        func.count(Customer.id).filter(Customer.status == "submitted").label("need_verification")
+    ).first()
+    customer_count = customer_metrics.total or 0
+    need_verification_count = customer_metrics.need_verification or 0
     
     # Pending Invoices: Amount due where status is not paid/void
     pending_invoices_query = db.query(
@@ -38,15 +75,6 @@ def get_reports_summary(db: Session = Depends(deps.get_db)):
     pending_invoices_count = pending_inv_result.count if pending_inv_result else 0
     pending_invoices_amount = pending_inv_result.amount if pending_inv_result and pending_inv_result.amount else 0.0
 
-    # Low Stock: Products with stock <= 10
-    low_stock_count = db.query(func.count(Product.id)).filter(Product.stock_quantity <= 10).scalar() or 0
-    
-    # Active Deliveries: Shipped or Out for Delivery
-    active_deliveries_count = db.query(func.count(Order.id)).filter(Order.status.in_(["shipped", "out_for_delivery"])).scalar() or 0
-    
-    # Need Verification: Customers with status 'submitted' or Orders pending (simplified to customers for now)
-    need_verification_count = db.query(func.count(Customer.id)).filter(Customer.status == "submitted").scalar() or 0
-
     # Top Customers (Top 5 by total spend)
     top_customers = db.query(
         Customer.name,
@@ -54,16 +82,7 @@ def get_reports_summary(db: Session = Depends(deps.get_db)):
         func.count(Order.id).label("order_count")
     ).join(Order).filter(Order.status != "cancelled").group_by(Customer.id).order_by(func.sum(Order.total_amount).desc()).limit(5).all()
 
-    # Revenue by Category
-    # Grouping by Product.category string column
-    revenue_by_category = db.query(
-        Product.category,
-        func.sum(Order.total_amount).label("total_sales") # Approximation: using Order total might duplicate if one order has multiple categories. 
-        # Correct way: Query OrderItem -> Product -> Category
-    ).join(Order.items).join(Product).filter(Order.status != "cancelled").group_by(Product.category).all()
-    
-    # Fix Revenue by Category: User OrderItem total_price for accuracy
-    from app.models.order import OrderItem
+    # Revenue by Category: Use OrderItem total_price for accuracy
     revenue_by_category = db.query(
         func.coalesce(Product.category, "Uncategorized").label("category"),
         func.sum(OrderItem.total_price).label("value")
@@ -91,29 +110,21 @@ def get_reports_summary(db: Session = Depends(deps.get_db)):
         User.full_name.label("user_name")
     ).join(Order).join(User, OrderStatusUpdate.changed_by_id == User.id).order_by(OrderStatusUpdate.changed_at.desc()).limit(10).all()
 
-    # --- Detailed Metrics for Dashboard ---
-    
     # Fulfillment Rate
-    total_valid_orders = db.query(func.count(Order.id)).filter(Order.status != "cancelled").scalar() or 0
-    fulfilled_orders = db.query(func.count(Order.id)).filter(Order.status == "delivered").scalar() or 0
-    fulfillment_rate = (fulfilled_orders / total_valid_orders * 100) if total_valid_orders > 0 else 0.0
+    fulfillment_rate = (fulfilled_orders / order_count * 100) if order_count > 0 else 0.0
 
-    # Active Orders Breakdown
-    orders_pending = db.query(func.count(Order.id)).filter(Order.status == "pending").scalar() or 0
-    orders_in_delivery = db.query(func.count(Order.id)).filter(Order.status.in_(["out_for_delivery", "shipped"])).scalar() or 0
-    
     # Active Deliveries Breakdown
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     deliveries_completed_today = db.query(func.count(Order.id)).filter(
         Order.status == "delivered", 
         Order.updated_at >= today_start
     ).scalar() or 0
-    deliveries_in_transit = orders_in_delivery # Same as active orders in delivery
+    deliveries_in_transit = orders_in_delivery
     
     # Critical Alerts - Low Stock Items
     low_stock_items = db.query(Product.name, Product.stock_quantity).filter(Product.stock_quantity <= 10).limit(5).all()
 
-    return {
+    result = {
         "financials": {
             "total_sales": total_sales,
             "average_order_value": total_sales / order_count if order_count > 0 else 0,
@@ -172,11 +183,16 @@ def get_reports_summary(db: Session = Depends(deps.get_db)):
             } for o in recent_orders
         ]
     }
+    
+    # Store in cache
+    report_cache[cache_key] = result
+    return result
 
 @router.get("/sales-history")
 def get_sales_history(
     db: Session = Depends(deps.get_db),
-    days: int = 7
+    days: int = 7,
+    current_user: User = Depends(deps.get_current_active_user)
 ):
     """
     Get sales history for the last N days.
@@ -191,7 +207,8 @@ def get_sales_history(
 @router.get("/top-products")
 def get_top_products(
     db: Session = Depends(deps.get_db),
-    limit: int = 5
+    limit: int = 5,
+    current_user: User = Depends(deps.get_current_active_user)
 ):
     """
     Get top selling products.

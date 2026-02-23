@@ -18,7 +18,7 @@ class Order(Base, TimestampMixin):
     __tablename__ = "orders"
     
     id = Column(Integer, primary_key=True, index=True)
-    customer_id = Column(Integer, ForeignKey("customers.id"))
+    customer_id = Column(Integer, ForeignKey("customers.id"), index=True)
     total_amount = Column(Float, nullable=False)
     status = Column(String(50), default=OrderStatus.PENDING, index=True)
     payment_status = Column(String(50), default="pending") # pending, paid, failed
@@ -30,7 +30,7 @@ class Order(Base, TimestampMixin):
     platform_fee = Column(Float, default=0.0)
     delivery_otp = Column(String(4), nullable=True)
     
-    location_id = Column(Integer, ForeignKey("locations.id"), nullable=True)
+    location_id = Column(Integer, ForeignKey("locations.id"), nullable=True, index=True)
     promotion_id = Column(Integer, ForeignKey("promotions.id"), nullable=True) # NEW: Link to applied promo
     discount_amount = Column(Float, default=0.0) # NEW: Value of discount applied
     
@@ -46,7 +46,7 @@ class OrderStatusUpdate(Base):
     __tablename__ = "order_status_updates"
     
     id = Column(Integer, primary_key=True, index=True)
-    order_id = Column(Integer, ForeignKey("orders.id"))
+    order_id = Column(Integer, ForeignKey("orders.id"), index=True)
     old_status = Column(String(50))
     new_status = Column(String(50))
     changed_at = Column(DateTime, default=datetime.utcnow)
@@ -60,7 +60,7 @@ class OrderItem(Base):
     __tablename__ = "order_items"
     
     id = Column(Integer, primary_key=True, index=True)
-    order_id = Column(Integer, ForeignKey("orders.id"))
+    order_id = Column(Integer, ForeignKey("orders.id"), index=True)
     product_id = Column(Integer, ForeignKey("products.id"))
     variant_id = Column(Integer, ForeignKey("product_variants.id"), nullable=True) # NEW
     quantity = Column(Integer, nullable=False)
