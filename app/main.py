@@ -2,7 +2,7 @@
 FastAPI Main Application
 B2B Meat Ordering Platform
 """
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from mangum import Mangum
@@ -21,32 +21,35 @@ app = FastAPI(
     openapi_url=f"{settings.API_V1_STR}/openapi.json"
 )
 
-# Set up CORS
-origins = [str(origin) for origin in settings.BACKEND_CORS_ORIGINS]
-if "*" in origins:
-    # When allow_credentials=True, origins cannot be ['*']. 
-    # Must be explicit or we need to handle it per-request.
-    origins = [
-        "http://localhost:5000",
-        "http://localhost:8000",
-        "http://localhost:3000",
-        "http://127.0.0.1:5000",
-        "http://127.0.0.1:8000",
-        "http://127.0.0.1:3000",
-        "https://api.digitaltechs.in",
-    ]
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["*"],
-)
-
-# Add GZip compression for large JSON responses
-app.add_middleware(GZipMiddleware, minimum_size=1000)
+# --- Consolidated CORS Middleware ---
+# This middleware handles CORS for all incoming requests, including preflight (OPTIONS).
+# It's more flexible than the standard CORSMiddleware, which is necessary for 
+# Flutter's dynamic ports during development.
+@app.middleware("http")
+async def cors_handler(request, call_next):
+    origin = request.headers.get("Origin")
+    
+    # Handle preflight requests
+    if request.method == "OPTIONS":
+        response = Response(status_code=200)
+    else:
+        response = await call_next(request)
+    
+    if origin:
+        is_local = "localhost" in origin or "127.0.0.1" in origin
+        allowed = [str(o) for o in settings.BACKEND_CORS_ORIGINS]
+        is_prod = origin == "https://api.digitaltechs.in" or origin in allowed
+        
+        # If it's a local origin or whitelisted production origin
+        if is_local or is_prod or "*" in allowed:
+            # We must set these headers to allow the browser to complete the request
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers["Access-Control-Allow-Methods"] = "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, Accept, Origin, X-Requested-With, X-CSRF-Token"
+            response.headers["Access-Control-Expose-Headers"] = "*"
+            
+    return response
 
 @app.middleware("http")
 async def add_security_headers(request, call_next):
@@ -55,9 +58,20 @@ async def add_security_headers(request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    # Allow cross-origin API connections from any frontend origin
-    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src *;"
+    
+    # Only set CSP if not already present
+    if "Content-Security-Policy" not in response.headers:
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src *;"
     return response
+
+# Standard middleware as a fallback for simple cases
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False, # Wildcard cannot use credentials
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # Include API router
 @api_router.get("/health", tags=["health"])
