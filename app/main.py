@@ -46,7 +46,10 @@ async def add_security_headers(request, call_next):
     return response
 
 # Include API router
-# Include API router
+@api_router.get("/health", tags=["health"])
+async def api_health():
+    return {"status": "healthy", "service": "api_v1"}
+
 app.include_router(api_router, prefix=settings.API_V1_STR)
 
 from fastapi.staticfiles import StaticFiles
