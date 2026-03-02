@@ -29,11 +29,12 @@ class ApiAccessKey(Base, TimestampMixin):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), index=True)
     key_prefix = Column(String(20), index=True)
-    hashed_key = Column(String(255), unique=True)
+    key_hash = Column(String(255), unique=True)  # Matches actual DB column
     scopes = Column(Text) # Comma separated scopes
     is_active = Column(Boolean, default=True)
-    expires_at = Column(DateTime, nullable=True)
     last_used_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    created_by_user_id = Column(Integer, nullable=True)
 
 class SettingsActivity(Base, TimestampMixin):
     __tablename__ = "settings_activity"

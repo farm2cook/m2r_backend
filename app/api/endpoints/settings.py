@@ -174,7 +174,7 @@ def create_api_key(key_in: schemas.ApiAccessKeyCreate, db: Session = Depends(dep
     db_obj = ApiAccessKey(
         name=key_in.name,
         key_prefix=prefix,
-        hashed_key=hashed,
+        key_hash=hashed,
         scopes=",".join(key_in.scopes),
         expires_at=key_in.expires_at
     )
