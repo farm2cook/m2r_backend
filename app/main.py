@@ -22,9 +22,23 @@ app = FastAPI(
 )
 
 # Set up CORS
+origins = [str(origin) for origin in settings.BACKEND_CORS_ORIGINS]
+if "*" in origins:
+    # When allow_credentials=True, origins cannot be ['*']. 
+    # Must be explicit or we need to handle it per-request.
+    origins = [
+        "http://localhost:5000",
+        "http://localhost:8000",
+        "http://localhost:3000",
+        "http://127.0.0.1:5000",
+        "http://127.0.0.1:8000",
+        "http://127.0.0.1:3000",
+        "https://api.digitaltechs.in",
+    ]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[str(origin) for origin in settings.BACKEND_CORS_ORIGINS],
+    allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
