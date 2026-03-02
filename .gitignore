@@ -1,11 +1,36 @@
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
+
+# Environments
 .env
 .venv
+env/
 venv/
-.DS_Store
+ENV/
+
+# Tests & Coverage
+.pytest_cache/
+pytest_cache/
+.coverage
+htmlcov/
+
+# IDEs
 .idea/
 .vscode/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Project Specific
+error_log.txt
+test.db
+*.db
 *.sqlite3
-pytest_cache/
+static/invoices/*.pdf
+static/invoices/combined_*.pdf
+alembic/versions/__pycache__/

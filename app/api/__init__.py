@@ -4,32 +4,54 @@ API Router
 from fastapi import APIRouter
 
 from app.api.endpoints import (
-    auth, users, products, orders, customers, invoices, payments, 
-    whatsapp, locations, catalog, sales, promotions, cms, settings, 
-    reports, partner_pricing, analytics, test_history, vault, notifications, categories, menus,
-    customer_groups
+    auth, users, 
+    whatsapp, promotions, settings, 
+    reports, analytics, test_history, vault, notifications, menus
 )
+from app.features.cms.api import endpoints as cms_endpoints
+from app.features.catalog.api.catalog import router as catalog_router
+from app.features.catalog.api.categories import router as categories_router
+from app.features.catalog.api.partner_pricing import router as partner_pricing_router
+from app.features.catalog.api.products import router as products_router
+
+from app.features.orders.api.orders import router as orders_router
+from app.features.orders.api.invoices import router as invoices_router
+from app.features.orders.api.payments import router as payments_router
+from app.features.orders.api.sales import router as sales_router
+
+from app.features.customers.api.customers import router as customers_router
+from app.features.customers.api.customer_groups import router as customer_groups_router
+from app.features.customers.api.locations import router as locations_router
 
 api_router = APIRouter()
 
+# Core Authentication & User Management
 api_router.include_router(auth.router, prefix="/auth", tags=["authentication"])
 api_router.include_router(users.router, prefix="/users", tags=["users"])
-api_router.include_router(customers.router, prefix="/customers", tags=["customers"])
-api_router.include_router(customer_groups.router, prefix="/customer-groups", tags=["customer-groups"])
-api_router.include_router(products.router, prefix="/products", tags=["products"])
-api_router.include_router(orders.router, prefix="/orders", tags=["orders"])
-api_router.include_router(invoices.router, prefix="/invoices", tags=["invoices"])
-api_router.include_router(payments.router, prefix="/payments", tags=["payments"])
-api_router.include_router(whatsapp.router, prefix="/whatsapp", tags=["whatsapp"])
-api_router.include_router(partner_pricing.router, prefix="/partner-pricing", tags=["partner-pricing"])
-api_router.include_router(categories.router, prefix="/categories", tags=["categories"])
 
-# New Modules
-api_router.include_router(locations.router, prefix="/locations", tags=["locations"])
-api_router.include_router(catalog.router, prefix="/catalog", tags=["catalog"])
-api_router.include_router(sales.router, prefix="/sales", tags=["sales"])
+# Customers Feature
+api_router.include_router(customers_router, prefix="/customers", tags=["customers"])
+api_router.include_router(customer_groups_router, prefix="/customer-groups", tags=["customer-groups"])
+api_router.include_router(locations_router, prefix="/locations", tags=["locations"])
+
+# Catalog Feature
+api_router.include_router(products_router, prefix="/products", tags=["products"])
+api_router.include_router(categories_router, prefix="/categories", tags=["categories"])
+api_router.include_router(catalog_router, prefix="/catalog", tags=["catalog"])
+api_router.include_router(partner_pricing_router, prefix="/partner-pricing", tags=["partner-pricing"])
+
+# Orders Feature
+api_router.include_router(orders_router, prefix="/orders", tags=["orders"])
+api_router.include_router(invoices_router, prefix="/invoices", tags=["invoices"])
+api_router.include_router(payments_router, prefix="/payments", tags=["payments"])
+api_router.include_router(sales_router, prefix="/sales", tags=["sales"])
+
+# CMS Feature
+api_router.include_router(cms_endpoints.router, prefix="/cms", tags=["cms"])
+
+# Utility & Management Endpoints
+api_router.include_router(whatsapp.router, prefix="/whatsapp", tags=["whatsapp"])
 api_router.include_router(promotions.router, prefix="/promotions", tags=["promotions"])
-api_router.include_router(cms.router, prefix="/cms", tags=["cms"])
 api_router.include_router(settings.router, prefix="/settings", tags=["settings"])
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"])
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])

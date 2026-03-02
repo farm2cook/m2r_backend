@@ -11,7 +11,7 @@ from app.core import security
 router = APIRouter()
 
 
-@router.get("/", response_model=List[schemas.user.User])
+@router.get("", response_model=List[schemas.User])
 def read_users(
     db: Session = Depends(deps.get_db),
     skip: int = 0,
@@ -25,11 +25,11 @@ def read_users(
     return users
 
 
-@router.post("/", response_model=schemas.user.User)
+@router.post("", response_model=schemas.User)
 def create_user(
     *,
     db: Session = Depends(deps.get_db),
-    user_in: schemas.user.UserCreate,
+    user_in: schemas.UserCreate,
     current_user: Any = Depends(deps.get_current_active_superuser),
 ) -> Any:
     """
@@ -82,8 +82,8 @@ def update_user_me(
     db.refresh(current_user)
     
     if getattr(current_user, "identity_type", None) == "staff":
-        return schemas.user.User.from_orm(current_user)
-    return schemas.customer.Customer.from_orm(current_user)
+        return schemas.User.from_orm(current_user)
+    return schemas.Customer.from_orm(current_user)
 
 
 @router.get("/me", response_model=Any)
@@ -96,13 +96,13 @@ def read_user_me(
     """
     if getattr(current_user, "identity_type", None) == "staff":
         # Return as User schema
-        return schemas.user.User.from_orm(current_user)
+        return schemas.User.from_orm(current_user)
     else:
         # Return as Customer schema
-        return schemas.customer.Customer.from_orm(current_user)
+        return schemas.Customer.from_orm(current_user)
 
 
-@router.get("/{user_id}", response_model=schemas.user.User)
+@router.get("/{user_id}", response_model=schemas.User)
 def read_user_by_id(
     user_id: int,
     current_user: Any = Depends(deps.get_current_active_superuser),
@@ -117,7 +117,36 @@ def read_user_by_id(
     return user
 
 
-@router.delete("/{user_id}", response_model=schemas.user.User)
+@router.put("/{user_id}", response_model=schemas.User)
+def update_user(
+    *,
+    db: Session = Depends(deps.get_db),
+    user_id: int,
+    user_in: schemas.UserUpdate,
+    current_user: Any = Depends(deps.get_current_active_superuser),
+) -> Any:
+    """
+    Update a staff user (Admin Only).
+    """
+    user = db.query(models.User).filter(models.User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    update_data = user_in.dict(exclude_unset=True)
+    if "password" in update_data:
+        user.hashed_password = security.get_password_hash(update_data["password"])
+        del update_data["password"]
+    
+    for field, value in update_data.items():
+        setattr(user, field, value)
+    
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@router.delete("/{user_id}", response_model=schemas.User)
 def delete_user(
     *,
     db: Session = Depends(deps.get_db),

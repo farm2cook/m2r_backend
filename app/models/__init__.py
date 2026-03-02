@@ -1,19 +1,28 @@
 from .user import User
-from .customer import (
+from app.features.customers.models.customer import (
     Customer, CustomerType, BillingCycle,
     Membership, MembershipPlan
 )
+from app.features.customers.models.customer_group import CustomerGroup
 from .vault import WalletTransaction
-from .product import Product, ProductVariant
-from .order import Order, OrderItem, OrderStatus, OrderStatusUpdate
-from .invoice import Invoice, CombinedInvoice, Payment, CreditNote
-from .partner_pricing import PartnerPrice
+from app.features.catalog.models.product import Product, ProductVariant
+from app.features.orders.models.order import Order, OrderItem, OrderStatus, OrderStatusUpdate
+from app.features.orders.models.invoice import Invoice, CombinedInvoice, Payment, CreditNote
+from app.features.catalog.models.partner_pricing import PartnerPrice
 from .promotion import Promotion
-from .location import Location
+from app.features.customers.models.location import Location
 from .settings import Configuration, ShippingMethod, DeliveryZone
-from .catalog import Category, Attribute, AttributeValue, TaxTemplate
-from .cms import WebPage, BlogPost, Recipe
+from app.features.catalog.models.catalog import Category, Attribute, AttributeValue, TaxTemplate
+from app.features.cms.models.cms import (
+    WebPage, WebPageVersion, PageAnalytics,
+    BlogPost, BlogPostVersion, BlogComment, BlogAnalytics,
+    Recipe, RecipeVersion, RecipeIngredient, RecipeStep, RecipeNutrition, RecipeReview, RecipeAnalytics,
+    FAQ, FAQVersion, FAQVote, FAQAnalytics,
+    AboutStore, AboutStoreVersion, TeamMember, Certification, Award, TimelineEvent,
+    LegalDocument, LegalDocumentVersion,
+    AuditLog, ContentTag
+)
 from .menu import Menu
 from .notification import Notification
-from .sales_extras import Shipment, GiftCard
+from app.features.orders.models.sales_extras import Shipment, GiftCard
 from .test_history import TestRun, TestResult

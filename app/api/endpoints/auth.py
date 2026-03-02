@@ -1,5 +1,5 @@
 from datetime import timedelta
-from typing import Any, Optional
+from typing import Any, Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, status, Form, Body, Request
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from app.core.config import settings
 
 router = APIRouter()
 
-@router.post("/login", response_model=schemas.token.Token)
+@router.post("/login", response_model=schemas.Token)
 async def login(
     request: Request,
     db: Session = Depends(deps.get_db),
@@ -100,11 +100,21 @@ async def login(
     )
 
 
-@router.post("/register", response_model=schemas.customer.Customer)
+@router.get("/me", response_model=Union[schemas.User, schemas.Customer])
+def read_user_me(
+    current_user: Any = Depends(deps.get_current_active_user),
+) -> Any:
+    """
+    Get current user.
+    """
+    return current_user
+
+
+@router.post("/register", response_model=schemas.Customer)
 def register(
     *,
     db: Session = Depends(deps.get_db),
-    user_in: schemas.customer.CustomerRegister,
+    user_in: schemas.CustomerRegister,
 ) -> Any:
     """
     Public registration creates a CUSTOMER directly.
@@ -123,9 +133,10 @@ def register(
         address=user_in.address,
         business_name=user_in.business_name,
         tax_id=user_in.tax_id,
-        business_description=user_in.business_description,
+        business_description=f"{user_in.business_type} | {user_in.years_in_business} years | {user_in.business_description or ''}",
         hashed_password=security.get_password_hash(user_in.password),
         customer_type="b2b",
+        billing_cycle=user_in.billing_cycle.value if user_in.billing_cycle else "weekly",
         is_verified=False,
         status="submitted"
     )

@@ -1,32 +1,24 @@
 from typing import Generator, Optional, Any
-
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import jwt, JWTError
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from app import models, schemas
 from app.core import security
 from app.core.config import settings
 from app.db.session import SessionLocal
+from app.db.deps import get_db
 
 reusable_oauth2 = OAuth2PasswordBearer(
     tokenUrl=f"{settings.API_V1_STR}/auth/login"
 )
 
 
-def get_db() -> Generator:
-    try:
-        db = SessionLocal()
-        yield db
-    finally:
-        db.close()
-
-
 def get_current_user(
     db: Session = Depends(get_db), token: str = Depends(reusable_oauth2)
 ) -> Any:
+    from app import schemas, models
     try:
         payload = jwt.decode(
             token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
@@ -65,7 +57,7 @@ def get_current_active_user(
 
 def get_current_active_superuser(
     current_user: Any = Depends(get_current_user),
-) -> models.User:
+) -> Any:
     if getattr(current_user, "identity_type", None) != "staff":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -81,7 +73,7 @@ def get_current_active_superuser(
 
 def get_current_active_staff(
     current_user: Any = Depends(get_current_user),
-) -> models.User:
+) -> Any:
     """
     Dependency for endpoints that require staff or admin access (not B2B partners).
     """
@@ -91,4 +83,3 @@ def get_current_active_staff(
             detail="B2B Partners cannot access this feature. Staff/Admin access required."
         )
     return current_user
-

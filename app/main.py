@@ -4,11 +4,16 @@ B2B Meat Ordering Platform
 """
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from mangum import Mangum
 
 from app.api import api_router
 from app.core.config import settings
 from app.db import base # Register all models
+from app.db.session import SessionLocal
+from app.features.cms.models.cms import WebPage, BlogPost, Recipe, LegalDocument
+import asyncio
+from datetime import datetime
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -19,11 +24,26 @@ app = FastAPI(
 # Set up CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # In production, set this to specific domains
+    allow_origins=[str(origin) for origin in settings.BACKEND_CORS_ORIGINS],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["*"],
 )
+
+# Add GZip compression for large JSON responses
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    # Allow cross-origin API connections from any frontend origin
+    response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src *;"
+    return response
 
 # Include API router
 # Include API router
@@ -53,3 +73,47 @@ async def health_check():
 
 # Lambda handler
 handler = Mangum(app)
+
+async def scheduled_publisher_task():
+    while True:
+        try:
+            db = SessionLocal()
+            now = datetime.utcnow()
+            
+            # WebPages
+            db.query(WebPage).filter(WebPage.status == "scheduled", WebPage.scheduled_publish_at <= now, WebPage.is_deleted == False).update({
+                "status": "published", "is_published": True, "published_at": now
+            }, synchronize_session=False)
+            
+            # BlogPosts
+            db.query(BlogPost).filter(BlogPost.status == "scheduled", BlogPost.scheduled_publish_at <= now, BlogPost.is_deleted == False).update({
+                "status": "published", "is_published": True, "published_at": now
+            }, synchronize_session=False)
+
+            # Recipes
+            db.query(Recipe).filter(Recipe.status == "scheduled", Recipe.scheduled_publish_at <= now, Recipe.is_deleted == False).update({
+                "status": "published", "is_published": True, "published_at": now
+            }, synchronize_session=False)
+
+            # Legal Docs
+            docs_to_publish = db.query(LegalDocument).filter(LegalDocument.status == "scheduled", LegalDocument.scheduled_effective_date <= now).all()
+            for doc in docs_to_publish:
+                doc.status = "published"
+                doc.is_current = True
+                doc.published_at = now
+                db.query(LegalDocument).filter(LegalDocument.document_type == doc.document_type, LegalDocument.id != doc.id).update({"is_current": False})
+                db.add(doc)
+
+            db.commit()
+            db.close()
+            
+        except Exception as e:
+            print(f"Error in scheduled CMS publisher task: {e}")
+            if 'db' in locals():
+                db.close()
+        
+        await asyncio.sleep(60) # Poll every 60 seconds
+
+@app.on_event("startup")
+async def startup_event():
+    asyncio.create_task(scheduled_publisher_task())

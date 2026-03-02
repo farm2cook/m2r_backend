@@ -4,11 +4,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 
 from app.api import deps
-from app.models.order import Order
-from app.models.customer import Customer
-from app.models.product import Product
-from app.models.order import OrderItem
-from app.models.location import Location
+from app import models, schemas
+from app.features.orders.models.order import Order, OrderItem, OrderStatusUpdate
+from app.features.customers.models.customer import Customer
+from app.features.catalog.models.product import Product
+from app.features.customers.models.location import Location
 from datetime import datetime, timedelta
 
 router = APIRouter()
@@ -291,7 +291,7 @@ def get_avg_fulfillment_time(db: Session = Depends(deps.get_db)):
     # Ideally, we'd have a specific 'delivered_at' column or query the status updates table.
     
     # Let's use order_status_updates for better accuracy
-    from app.models.order import OrderStatusUpdate
+    from app.features.orders.models.order import OrderStatusUpdate
     
     # Use a more generic approach in case timestampdiff is not supported
     delivery_times = db.query(Order.created_at, Order.updated_at).filter(

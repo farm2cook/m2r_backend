@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, Float, Text
+from sqlalchemy import Column, Integer, String, Boolean, Float, Text, DateTime
 from app.db.base_class import Base, TimestampMixin
 
 class Configuration(Base, TimestampMixin):
@@ -23,3 +23,23 @@ class DeliveryZone(Base, TimestampMixin):
     name = Column(String(255), index=True) # e.g., "Chicago Metro"
     zip_codes = Column(Text) # Comma separated list of zips
     fee = Column(Float, default=0.0)
+
+class ApiAccessKey(Base, TimestampMixin):
+    __tablename__ = "api_access_keys"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), index=True)
+    key_prefix = Column(String(20), index=True)
+    hashed_key = Column(String(255), unique=True)
+    scopes = Column(Text) # Comma separated scopes
+    is_active = Column(Boolean, default=True)
+    expires_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+
+class SettingsActivity(Base, TimestampMixin):
+    __tablename__ = "settings_activity"
+    id = Column(Integer, primary_key=True, index=True)
+    section = Column(String(100), index=True)
+    event = Column(String(100))
+    subject = Column(String(255))
+    actor = Column(String(255), nullable=True)
+    metadata_json = Column(Text, nullable=True) # JSON stored as string for simplicity in basic SQL

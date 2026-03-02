@@ -7,7 +7,7 @@ from app.api import deps
 
 router = APIRouter()
 
-@router.get("/", response_model=List[schemas.notification.Notification])
+@router.get("/", response_model=List[schemas.Notification])
 def read_notifications(
     db: Session = Depends(deps.get_db),
     skip: int = 0,
@@ -25,10 +25,10 @@ def read_notifications(
     notifications = query.order_by(models.Notification.created_at.desc()).offset(skip).limit(limit).all()
     return notifications
 
-@router.put("/{notification_id}", response_model=schemas.notification.Notification)
+@router.put("/{notification_id}", response_model=schemas.Notification)
 def update_notification(
     notification_id: int,
-    notification_in: schemas.notification.NotificationUpdate,
+    notification_in: schemas.NotificationUpdate,
     db: Session = Depends(deps.get_db),
     current_user: Any = Depends(deps.get_current_active_user),
 ) -> Any:

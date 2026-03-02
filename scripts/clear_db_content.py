@@ -37,7 +37,8 @@ def clear_db():
         "wallet_transactions",
         "gift_cards",
         "notifications",
-        "customers"
+        "customers",
+        "users"
     ]
     
     with engine.connect() as conn:
@@ -47,9 +48,6 @@ def clear_db():
             for table in tables:
                 print(f"Clearing table: {table}")
                 conn.execute(text(f"TRUNCATE TABLE {table} RESTART IDENTITY CASCADE;"))
-            
-            print("Deleting all users except Laxman Murari and Laxman Driver...")
-            conn.execute(text("DELETE FROM users WHERE email NOT IN ('laxmanlaxman1629@gmail.com', '9154345918');"))
             
             trans.commit()
             print("DB cleanup completed successfully!")

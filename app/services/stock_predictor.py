@@ -1,15 +1,18 @@
+from __future__ import annotations
 from datetime import datetime, timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from typing import List, Dict, Any
+from typing import List, Dict, Any, TYPE_CHECKING
 
-from app import models
+if TYPE_CHECKING:
+    from app import models
 
 class StockPredictorService:
     def get_sales_velocity(self, db: Session, product_id: int, days: int = 14) -> float:
         """
         Calculate avg units sold per day over the last 'days' period.
         """
+        from app import models
         since_date = datetime.utcnow() - timedelta(days=days)
         
         # Sum quantities of this product in confirmed/delivered orders
@@ -25,6 +28,7 @@ class StockPredictorService:
         """
         Predicts how many days of stock are left based on velocity.
         """
+        from app import models
         product = db.query(models.Product).filter(models.Product.id == product_id).first()
         if not product:
             return {"error": "Product not found"}
@@ -54,6 +58,7 @@ class StockPredictorService:
         """
         Returns all products that will run out within 'threshold_days'.
         """
+        from app import models
         alerts = []
         products = db.query(models.Product).filter(models.Product.is_active == True).all()
         

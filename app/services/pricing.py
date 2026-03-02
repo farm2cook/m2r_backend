@@ -1,9 +1,19 @@
-from typing import Optional
+from __future__ import annotations
+from typing import Optional, Any, TYPE_CHECKING
 from sqlalchemy.orm import Session
-from app import models
+
+if TYPE_CHECKING:
+    from app import models
 
 class PricingService:
-    def calculate_unit_price(self, db: Session, product: models.Product, customer: models.Customer, quantity: int, variant_id: Optional[int] = None) -> float:
+    def calculate_unit_price(
+        self, 
+        db: Session, 
+        product: models.Product, 
+        customer: models.Customer, 
+        quantity: int, 
+        variant_id: Optional[int] = None
+    ) -> float:
         """
         Calculate the best unit price for a given customer and product quantity.
         Priority:
@@ -13,6 +23,8 @@ class PricingService:
         4. Wholesale Price (if B2B)
         5. Standard Retail Price
         """
+        from app import models
+        
         # 0. Handle Variant Overrides
         variant = None
         if variant_id:

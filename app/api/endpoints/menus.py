@@ -7,7 +7,7 @@ from app.models.menu import Menu
 
 router = APIRouter()
 
-@router.get("/", response_model=List[schemas.menu.Menu])
+@router.get("/", response_model=List[schemas.Menu])
 def read_menus(
     db: Session = Depends(deps.get_db),
     current_user: Any = Depends(deps.get_current_active_user)
@@ -26,11 +26,11 @@ def read_menus(
     # Simple role-based filtering if needed in future
     return menus
 
-@router.post("/", response_model=schemas.menu.Menu)
+@router.post("/", response_model=schemas.Menu)
 def create_menu(
     *,
     db: Session = Depends(deps.get_db),
-    menu_in: schemas.menu.MenuCreate,
+    menu_in: schemas.MenuCreate,
     current_user: Any = Depends(deps.get_current_active_superuser),
 ) -> Any:
     """
@@ -42,12 +42,12 @@ def create_menu(
     db.refresh(menu)
     return menu
 
-@router.put("/{menu_id}", response_model=schemas.menu.Menu)
+@router.put("/{menu_id}", response_model=schemas.Menu)
 def update_menu(
     *,
     db: Session = Depends(deps.get_db),
     menu_id: int,
-    menu_in: schemas.menu.MenuUpdate,
+    menu_in: schemas.MenuUpdate,
     current_user: Any = Depends(deps.get_current_active_superuser),
 ) -> Any:
     """
@@ -66,7 +66,7 @@ def update_menu(
     db.refresh(menu)
     return menu
 
-@router.delete("/{menu_id}", response_model=schemas.menu.Menu)
+@router.delete("/{menu_id}", response_model=schemas.Menu)
 def delete_menu(
     *,
     db: Session = Depends(deps.get_db),

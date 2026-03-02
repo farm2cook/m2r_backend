@@ -7,6 +7,7 @@ engine = create_engine(
     settings.DATABASE_URL, 
     pool_pre_ping=True,
     pool_size=20,
-    max_overflow=10
+    max_overflow=10,
+    pool_recycle=300,  # Recycle connections every 5 minutes
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
