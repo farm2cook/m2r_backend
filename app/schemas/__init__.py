@@ -16,6 +16,9 @@ from app.features.catalog.schemas.product import (
     Product, ProductCreate, ProductUpdate,
     ProductVariant, ProductVariantCreate, ProductVariantUpdate
 )
+from app.features.catalog.schemas.review import (
+    ProductReviewCreate, ProductReviewUpdateStatus, ProductReviewResponse
+)
 from app.features.orders.schemas.order import (
     Order, OrderCreate, OrderUpdate,
     OrderItem, OrderItemCreate, OrderItemUpdate,
@@ -66,6 +69,13 @@ from app.features.cms.schemas.cms import (
 from .vault import WalletTransaction, WalletTransactionCreate, WalletDeposit, WalletBalance
 from .notification import Notification as NotificationOut, NotificationCreate, NotificationUpdate
 from .menu import Menu, MenuCreate, MenuUpdate
+from app.features.orders.schemas.recurring_order import (
+    RecurringOrderCreate, RecurringOrderUpdate, RecurringOrderOut,
+    RecurringOrderItemCreate, RecurringOrderItemOut
+)
+from app.features.orders.schemas.order_issue import (
+    OrderIssueCreate, OrderIssueUpdate, OrderIssueOut
+)
 
 # Compatibility Aliases
 Shipment = ShipmentOut

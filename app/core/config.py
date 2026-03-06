@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     # AI (Groq)
     GROQ_API_KEY: Optional[str] = None
 
+    # Meta/WhatsApp Cloud API (Alternative to Twilio)
+    WHATSAPP_PHONE_NUMBER_ID: Optional[str] = None
+    WHATSAPP_BUSINESS_ACCOUNT_ID: Optional[str] = None
+    WHATSAPP_ACCESS_TOKEN: Optional[str] = None
+    WHATSAPP_VERIFY_TOKEN: Optional[str] = "farm2cook_default_verify_token"
+
     class Config:
         env_file = ".env"
         case_sensitive = True

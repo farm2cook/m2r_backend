@@ -18,10 +18,13 @@ from app.features.orders.api.orders import router as orders_router
 from app.features.orders.api.invoices import router as invoices_router
 from app.features.orders.api.payments import router as payments_router
 from app.features.orders.api.sales import router as sales_router
+from app.features.orders.api.recurring_orders import router as recurring_orders_router
+from app.features.orders.api.order_issues import router as order_issues_router
 
 from app.features.customers.api.customers import router as customers_router
 from app.features.customers.api.customer_groups import router as customer_groups_router
 from app.features.customers.api.locations import router as locations_router
+from app.features.inventory.api.inventory import router as inventory_router
 
 api_router = APIRouter()
 
@@ -40,14 +43,24 @@ api_router.include_router(categories_router, prefix="/categories", tags=["catego
 api_router.include_router(catalog_router, prefix="/catalog", tags=["catalog"])
 api_router.include_router(partner_pricing_router, prefix="/partner-pricing", tags=["partner-pricing"])
 
+# Inventory Feature
+api_router.include_router(inventory_router, prefix="/inventory", tags=["inventory"])
+
 # Orders Feature
 api_router.include_router(orders_router, prefix="/orders", tags=["orders"])
 api_router.include_router(invoices_router, prefix="/invoices", tags=["invoices"])
 api_router.include_router(payments_router, prefix="/payments", tags=["payments"])
 api_router.include_router(sales_router, prefix="/sales", tags=["sales"])
+api_router.include_router(recurring_orders_router, prefix="/recurring-orders", tags=["recurring-orders"])
+api_router.include_router(order_issues_router, prefix="/order-issues", tags=["order-issues"])
+
+from app.features.catalog.api.storefront import router as storefront_router
 
 # CMS Feature
 api_router.include_router(cms_endpoints.router, prefix="/cms", tags=["cms"])
+
+# Public Storefront (No Auth)
+api_router.include_router(storefront_router, prefix="/store", tags=["storefront"])
 
 # Utility & Management Endpoints
 api_router.include_router(whatsapp.router, prefix="/whatsapp", tags=["whatsapp"])

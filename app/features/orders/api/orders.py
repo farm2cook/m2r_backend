@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.features.orders.models.order import OrderStatus
 from app.api import deps
 from app.services.pricing import pricing_service
 from app.services.invoice import invoice_service

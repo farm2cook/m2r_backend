@@ -5,7 +5,7 @@ from app.features.customers.models.customer import (
 )
 from app.features.customers.models.customer_group import CustomerGroup
 from .vault import WalletTransaction
-from app.features.catalog.models.product import Product, ProductVariant
+from app.features.catalog.models.product import Product, ProductVariant, ProductReview
 from app.features.orders.models.order import Order, OrderItem, OrderStatus, OrderStatusUpdate
 from app.features.orders.models.invoice import Invoice, CombinedInvoice, Payment, CreditNote
 from app.features.catalog.models.partner_pricing import PartnerPrice
@@ -24,5 +24,8 @@ from app.features.cms.models.cms import (
 )
 from .menu import Menu
 from .notification import Notification
+from .whatsapp import WhatsAppSession
 from app.features.orders.models.sales_extras import Shipment, GiftCard
 from .test_history import TestRun, TestResult
+from app.features.orders.models.recurring_order import RecurringOrder, RecurringOrderItem
+from app.features.orders.models.order_issue import OrderIssue

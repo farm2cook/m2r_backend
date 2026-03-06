@@ -264,6 +264,137 @@ async def upload_image(
         raise HTTPException(status_code=500, detail=f"Image upload failed: {str(e)}")
 
 
+# --- Product Reviews & Moderation ---
+
+@router.get("/reviews", response_model=List[schemas.ProductReviewResponse])
+def read_reviews(
+    db: Session = Depends(deps.get_db),
+    status: Optional[str] = None,
+    product_id: Optional[int] = None,
+    current_user: models.User = Depends(deps.get_current_active_user),
+) -> Any:
+    """List product reviews with filtering."""
+    query = db.query(models.ProductReview).options(joinedload(models.ProductReview.product))
+    if status:
+        query = query.filter(models.ProductReview.status == status.lower())
+    if product_id:
+        query = query.filter(models.ProductReview.product_id == product_id)
+    
+    reviews = query.all()
+    # Map product name to the response
+    for r in reviews:
+        r.product_name = r.product.name if r.product else "Unknown Product"
+    return reviews
+
+@router.patch("/reviews/{review_id}/status", response_model=schemas.ProductReviewResponse)
+def update_review_status(
+    review_id: int,
+    status_in: schemas.ProductReviewUpdateStatus,
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_user),
+) -> Any:
+    """Approve or reject a product review."""
+    if current_user.role not in ["super_admin", "admin", "staff"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    review = db.query(models.ProductReview).filter(models.ProductReview.id == review_id).first()
+    if not review:
+        raise HTTPException(status_code=404, detail="Review not found")
+    
+    review.status = status_in.status.lower()
+    db.commit()
+    db.refresh(review)
+    return review
+
+# --- Stock Alerts (Low Stock & Out of Stock) ---
+
+@router.get("/stock/low")
+def get_low_stock(
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_user),
+) -> Any:
+    """List products and variants that are low in stock."""
+    # Products with no variants or standalone products
+    low_products = db.query(models.Product).filter(
+        models.Product.stock_quantity <= models.Product.low_stock_threshold,
+        models.Product.is_active == True
+    ).all()
+
+    # Variants below their specific thresholds
+    low_variants = db.query(models.ProductVariant).options(
+        joinedload(models.ProductVariant.product)
+    ).filter(
+        models.ProductVariant.stock_quantity <= models.ProductVariant.low_stock_threshold,
+        models.ProductVariant.is_active == True
+    ).all()
+
+    results = []
+    for p in low_products:
+        results.append({
+            "type": "product",
+            "id": p.id,
+            "name": p.name,
+            "sku": p.sku,
+            "stock": p.stock_quantity,
+            "threshold": p.low_stock_threshold,
+            "supplier": "N/A" # Placeholder based on user's existing UI
+        })
+    
+    for v in low_variants:
+        results.append({
+            "type": "variant",
+            "id": v.id,
+            "name": f"{v.product.name} - {v.name}",
+            "sku": v.sku,
+            "stock": v.stock_quantity,
+            "threshold": v.low_stock_threshold,
+            "supplier": "N/A"
+        })
+    
+    return results
+
+@router.get("/stock/out")
+def get_out_of_stock(
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_active_user),
+) -> Any:
+    """List products and variants that are out of stock."""
+    out_products = db.query(models.Product).filter(
+        models.Product.stock_quantity <= 0,
+        models.Product.is_active == True
+    ).all()
+
+    out_variants = db.query(models.ProductVariant).options(
+        joinedload(models.ProductVariant.product)
+    ).filter(
+        models.ProductVariant.stock_quantity <= 0,
+        models.ProductVariant.is_active == True
+    ).all()
+
+    results = []
+    for p in out_products:
+        results.append({
+            "type": "product",
+            "id": p.id,
+            "name": p.name,
+            "sku": p.sku,
+            "threshold": p.low_stock_threshold,
+            "days_out": 0 # Placeholder for now
+        })
+    
+    for v in out_variants:
+        results.append({
+            "type": "variant",
+            "id": v.id,
+            "name": f"{v.product.name} - {v.name}",
+            "sku": v.sku,
+            "threshold": v.low_stock_threshold,
+            "days_out": 0
+        })
+    
+    return results
+
+
 @router.get("/{product_id}", response_model=schemas.Product)
 def read_product(
     product_id: int,

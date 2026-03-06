@@ -28,6 +28,7 @@ class Product(Base, TimestampMixin):
     volume_tiers = Column(JSON, nullable=True) # e.g. {"10": 40.0, "50": 35.0}
     
     category_id = Column(Integer, ForeignKey("categories.id"), nullable=True)
+    low_stock_threshold = Column(Integer, default=10) # Alert if stock <= this
     
     category_rel = relationship("Category", back_populates="products")
     
@@ -35,6 +36,9 @@ class Product(Base, TimestampMixin):
     variants = relationship("ProductVariant", back_populates="product", cascade="all, delete-orphan")
 
     is_active = Column(Boolean, default=True)
+    is_popular = Column(Boolean, default=False)      # Show in "Popular Products"
+    is_bestseller = Column(Boolean, default=False)    # Show in "Best Sellers"
+    is_special = Column(Boolean, default=False)       # Show in "Special Items"
     category = Column(String(100), index=True, nullable=True)
 
 class ProductVariant(Base, TimestampMixin):
@@ -47,6 +51,7 @@ class ProductVariant(Base, TimestampMixin):
     price = Column(Float, nullable=True) # Optional override
     wholesale_price = Column(Float, nullable=True) # Optional B2B override
     stock_quantity = Column(Integer, default=0)
+    low_stock_threshold = Column(Integer, default=5)
     is_active = Column(Boolean, default=True)
 
     product = relationship("Product", back_populates="variants")
@@ -57,3 +62,16 @@ class ProductVariant(Base, TimestampMixin):
         secondary="variant_attribute_values",
         backref="variants"
     )
+
+class ProductReview(Base, TimestampMixin):
+    __tablename__ = "product_reviews"
+
+    id = Column(Integer, primary_key=True, index=True)
+    product_id = Column(Integer, ForeignKey("products.id"))
+    customer_id = Column(Integer, index=True) # Link to user/customer
+    customer_name = Column(String(255))
+    rating = Column(Integer, nullable=False) # 1-5
+    comment = Column(Text, nullable=True)
+    status = Column(String(20), default="pending") # pending, approved, rejected
+    
+    product = relationship("Product", backref="reviews")

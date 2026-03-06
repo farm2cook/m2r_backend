@@ -12,6 +12,7 @@ class Category(Base, TimestampMixin):
     parent_id = Column(Integer, ForeignKey("categories.id"), nullable=True)
     is_active = Column(Boolean, default=True)
     image_url = Column(String(500), nullable=True)
+    icon_url = Column(String(500), nullable=True)  # Category icon for storefront bar
 
     products = relationship("Product", back_populates="category_rel")
     subcategories = relationship("Category", backref="parent", remote_side=[id])

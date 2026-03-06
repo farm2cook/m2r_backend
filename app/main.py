@@ -10,7 +10,7 @@ from mangum import Mangum
 from app.api import api_router
 from app.core.config import settings
 from app.db import base # Register all models
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, engine
 from app.features.cms.models.cms import WebPage, BlogPost, Recipe, LegalDocument
 import asyncio
 from datetime import datetime
@@ -80,10 +80,72 @@ async def api_health():
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
 
+from fastapi import Request, Query as QueryParam
+from fastapi.responses import PlainTextResponse
+import logging
+
+logger = logging.getLogger(__name__)
+
+# ─── Meta WhatsApp Cloud API Webhook (Root-Level) ──────────────────────
+# These must be at /webhook (not under /api/v1) for Meta verification.
+
+@app.get("/webhook")
+async def meta_webhook_verify(
+    request: Request,
+):
+    """
+    WhatsApp Cloud API Webhook Verification (GET).
+    Meta sends hub.mode, hub.verify_token, hub.challenge as query params.
+    Must return the challenge value as plain text to confirm.
+    """
+    hub_mode = request.query_params.get("hub.mode")
+    hub_verify_token = request.query_params.get("hub.verify_token")
+    hub_challenge = request.query_params.get("hub.challenge")
+
+    if hub_mode == "subscribe" and hub_verify_token == settings.WHATSAPP_VERIFY_TOKEN:
+        logger.info("✅ Meta webhook verified successfully")
+        return PlainTextResponse(content=hub_challenge, status_code=200)
+
+    logger.warning(f"❌ Webhook verification failed. mode={hub_mode}, token={hub_verify_token}")
+    return PlainTextResponse(content="Forbidden", status_code=403)
+
+
+@app.post("/webhook")
+async def meta_webhook_receive(request: Request):
+    """
+    Receive incoming WhatsApp messages from Meta Cloud API (POST).
+    Meta requires a 200 response within 5 seconds.
+    """
+    try:
+        body = await request.json()
+        logger.info(f"📩 WhatsApp webhook received: {body}")
+
+        # Extract message details if present
+        if "entry" in body:
+            for entry in body.get("entry", []):
+                for change in entry.get("changes", []):
+                    value = change.get("value", {})
+                    if "messages" in value:
+                        for message in value["messages"]:
+                            from_number = message.get("from", "unknown")
+                            msg_type = message.get("type", "unknown")
+                            if msg_type == "text":
+                                text = message.get("text", {}).get("body", "")
+                                logger.info(f"💬 Message from {from_number}: {text}")
+                            else:
+                                logger.info(f"📎 {msg_type} message from {from_number}")
+
+    except Exception as e:
+        logger.error(f"Error processing webhook: {e}")
+
+    # Always return 200 to Meta (required)
+    return {"status": "ok"}
+
+
+# ─── Static Files ──────────────────────────────────────────────────────
 from fastapi.staticfiles import StaticFiles
 import os
 
-# Mount static directory for local image serving
 # Mount static directory for local image serving
 static_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "static")
 if not os.path.exists(static_dir):
@@ -147,4 +209,17 @@ async def scheduled_publisher_task():
 
 @app.on_event("startup")
 async def startup_event():
+    # Only run startup tasks if not in a test environment
+    if "pytest" in os.environ.get("PYTEST_CURRENT_TEST", "") or os.environ.get("TESTING"):
+        print("Skipping background tasks in test environment.")
+        return
+
+    # Automatically create missing tables
+    try:
+        from app.db.base import Base
+        Base.metadata.create_all(bind=engine)
+        print("Database tables initialized successfully.")
+    except Exception as e:
+        print(f"Error initializing database tables: {e}")
+        
     asyncio.create_task(scheduled_publisher_task())

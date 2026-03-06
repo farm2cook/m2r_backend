@@ -9,6 +9,7 @@ from app.api import deps
 from app.services.invoice import invoice_service
 from app.services.whatsapp import whatsapp_service
 from app.services.invoice_scheduler import auto_generate_combined_invoice, run_auto_generate_all_invoices
+from app.features.orders.models.order import OrderStatus
 
 router = APIRouter()
 from fastapi.responses import Response

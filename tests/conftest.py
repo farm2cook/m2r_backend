@@ -7,6 +7,8 @@ from typing import Generator
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
+import os
+os.environ["TESTING"] = "1"
 
 from app.main import app
 from app.db.base_class import Base
