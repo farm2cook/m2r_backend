@@ -27,7 +27,7 @@ STRINGS = {
         "view_cart_empty": "🛒 Your cart is empty. Browse categories to add items!",
         "view_cart": "🛒 *Your Cart — {count} item(s)*\n\n{items}\n\n*Total: ${total}*",
         "checkout_name": "Almost there! I just need a few quick details.\n\n👤 What is your *full name*?",
-        "checkout_phone": "Thanks, *{name}*! 👋\n\n📱 What is your *phone number*?",
+        "checkout_phone": "Thanks, *{name}*! 👋\n\n📱 What is your *phone number*? (e.g. 555-000-1234)",
         "preparing_payment": "Perfect! Let me prepare your secure payment link... 🔒",
         "payment_link": "💳 *Secure Payment Link Ready!*\n\nHere's your Stripe payment link:\n🔗 {link}\n\nSubtotal: *${subtotal}*\nTax (8.25%): *${tax}*\n*Grand Total: ${total}*\n\n⏳ This link expires in *15 minutes*. Your order is reserved during this time.",
         "order_confirmed": "🎉 *Order Confirmed!*\n\n{items}\n\n*Grand Total: ${total}*\n\n📍 Pickup: *{store}*\n⏰ Ready by: *~{ready}*\n👤 Name: {name}\n📱 Phone: {phone}\n\n_Order ID: {order_id}_",
@@ -170,9 +170,10 @@ def t(lang, key, **kwargs):
 # ---------------------------------------------------------------------------
 # STORES
 # ---------------------------------------------------------------------------
+# CRITICAL: Max length for list rows is 24 characters!
 STORES = [
-    "Frisco — Eldorado Pkwy, TX",
-    "Frisco — Preston Rd, TX",
+    "Frisco — Eldorado, TX",
+    "Frisco — Preston, TX",
     "Carrollton, TX",
     "Irving, TX",
     "Plano, TX",
@@ -183,11 +184,10 @@ STORES = [
 ]
 
 CATEGORIES = ["🐔 Chicken", "🐐 Goat", "🐑 Lamb", "🥩 Beef", "🐟 Seafood", "🥛 Dairy & Veal"]
-CAT_CLEAN = {c.split(" ", 1)[1]: c for c in CATEGORIES}  # "Chicken" -> "🐔 Chicken"
 
 
 # ---------------------------------------------------------------------------
-# SESSION MANAGEMENT (in-memory fallback — replace with DB for production)
+# SESSION MANAGEMENT
 # ---------------------------------------------------------------------------
 _sessions = {}
 
@@ -242,7 +242,6 @@ def _post(payload: dict) -> dict:
 
 
 def send_text(to: str, text: str):
-    """Send plain text message"""
     return _post({
         "messaging_product": "whatsapp",
         "to": to,
@@ -252,10 +251,6 @@ def send_text(to: str, text: str):
 
 
 def send_buttons(to: str, body: str, buttons: list, footer: str = ""):
-    """
-    Send interactive button message (max 3 buttons).
-    buttons = [{"id": "btn_id", "title": "Button Text"}, ...]
-    """
     btns = [{"type": "reply", "reply": {"id": b["id"], "title": b["title"][:20]}} for b in buttons[:3]]
     payload = {
         "messaging_product": "whatsapp",
@@ -268,39 +263,51 @@ def send_buttons(to: str, body: str, buttons: list, footer: str = ""):
         },
     }
     if footer:
-        payload["interactive"]["footer"] = {"text": footer}
+        payload["interactive"]["footer"] = {"text": footer[:60]}
     return _post(payload)
 
 
 def send_list(to: str, header: str, body: str, button_label: str, sections: list, footer: str = ""):
-    """
-    Send interactive list message (for menus with many options).
-    sections = [{"title": "Section", "rows": [{"id": "row_id", "title": "Row", "description": "..."}]}]
-    """
     payload = {
         "messaging_product": "whatsapp",
         "to": to,
         "type": "interactive",
         "interactive": {
             "type": "list",
-            "header": {"type": "text", "text": header},
+            "header": {"type": "text", "text": header[:60]},
             "body": {"text": body},
-            "action": {"button": button_label, "sections": sections},
+            "action": {"button": button_label[:20], "sections": sections},
         },
     }
     if footer:
-        payload["interactive"]["footer"] = {"text": footer}
+        payload["interactive"]["footer"] = {"text": footer[:60]}
     return _post(payload)
 
 
-def send_product_card(to: str, name: str, description: str, price: float, product_id: str, emoji: str = "🥩"):
-    """Send a single product as an interactive button card"""
+def send_product_card(to: str, name: str, description: str, price: float, product_id: str, emoji: str = "🥩", image_url: str = None):
     body = f"{emoji} *{name}*\n{description}\n\n💰 *${price:.2f}*"
-    return send_buttons(
-        to, body,
-        [{"id": f"add_{product_id}", "title": "＋ Add to Cart"}],
-        footer="✅ Zabiha Halal Certified"
-    )
+    btns = [{"type": "reply", "reply": {"id": f"add_{product_id}", "title": "＋ Add to Cart"}}]
+    
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "body": {"text": body},
+            "footer": {"text": "✅ Zabiha Halal Certified"},
+            "action": {"buttons": btns},
+        },
+    }
+    
+    # Optional image header for polished UI
+    if image_url and image_url.startswith("http"):
+        payload["interactive"]["header"] = {
+            "type": "image",
+            "image": {"link": image_url}
+        }
+        
+    return _post(payload)
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +317,6 @@ def send_product_card(to: str, name: str, description: str, price: float, produc
 def handle_welcome(to: str, session: dict):
     lang = session["lang"]
     send_text(to, t(lang, "welcome"))
-    # Language selector as list
     send_list(
         to,
         header="🌐 Language / زبان / لغة / भाषा",
@@ -338,15 +344,15 @@ def handle_lang_selected(to: str, session: dict, lang_code: str):
 
 def handle_store_select(to: str, session: dict):
     lang = session["lang"]
-    # Split stores into sections of 10 (list max)
-    rows = [{"id": f"store_{i}", "title": s} for i, s in enumerate(STORES)]
+    # Safely truncate titles to 24 chars max just in case
+    rows = [{"id": f"store_{i}", "title": s[:24]} for i, s in enumerate(STORES)]
     send_list(
         to,
         header="📍 Farm2Cook Stores",
         body=t(lang, "select_store"),
         button_label="Select Store",
         sections=[{"title": "Available Stores", "rows": rows}],
-        footer="All stores offer fresh daily Zabiha Halal meats"
+        footer="All stores offer fresh daily Zabiha Halal."
     )
     session["state"] = "store_select"
 
@@ -378,9 +384,9 @@ def handle_main_menu(to: str, session: dict):
 
 def handle_category_select(to: str, session: dict):
     lang = session["lang"]
-    rows = [{"id": f"cat_{i}", "title": cat, "description": f"Browse fresh halal {cat.split(' ',1)[-1].lower()}"} for i, cat in enumerate(CATEGORIES)]
-    rows.append({"id": "cat_cart", "title": t(lang, "btn_view_cart")})
-    rows.append({"id": "cat_checkout", "title": t(lang, "btn_checkout")})
+    rows = [{"id": f"cat_{i}", "title": cat[:24], "description": f"Browse {cat.split(' ',1)[-1].lower()}"[:72]} for i, cat in enumerate(CATEGORIES)]
+    rows.append({"id": "cat_cart", "title": t(lang, "btn_view_cart")[:24]})
+    rows.append({"id": "cat_checkout", "title": t(lang, "btn_checkout")[:24]})
 
     send_list(
         to,
@@ -388,7 +394,7 @@ def handle_category_select(to: str, session: dict):
         body=t(lang, "select_cat"),
         button_label="Browse",
         sections=[{"title": "Categories", "rows": rows}],
-        footer="All products are Zabiha Halal certified"
+        footer="All products are Zabiha Halal certified."
     )
     session["state"] = "cat_select"
 
@@ -396,9 +402,8 @@ def handle_category_select(to: str, session: dict):
 def handle_products(to: str, session: dict, db: Session, category: str, page: int = 0):
     lang = session["lang"]
     PAGE_SIZE = 3
-
-    # Try to load from DB
     products = []
+    
     try:
         cat_keyword = category.split(" ", 1)[-1] if " " in category else category
         all_products = db.query(models.Product).filter(
@@ -409,7 +414,6 @@ def handle_products(to: str, session: dict, db: Session, category: str, page: in
     except Exception as e:
         print(f"[DB] Product query error: {e}")
 
-    # Fallback demo products if none in DB
     if not products:
         demo = {
             "Chicken": [
@@ -437,24 +441,16 @@ def handle_products(to: str, session: dict, db: Session, category: str, page: in
             ],
             "Seafood": [
                 {"id": "s1", "name": "Atlantic Salmon", "desc": "Per lb · Fresh", "price": 14.99},
-                {"id": "s2", "name": "Tilapia Fillets", "desc": "1 lb pack", "price": 8.99},
-                {"id": "s3", "name": "Shrimp (Jumbo)", "desc": "1 lb pack · Peeled", "price": 16.99},
             ],
             "Dairy & Veal": [
                 {"id": "d1", "name": "Veal Chops", "desc": "Per lb · Bone-In", "price": 22.99},
-                {"id": "d2", "name": "Veal Ground", "desc": "1 lb pack", "price": 18.99},
-                {"id": "d3", "name": "Fresh Goat Milk", "desc": "1 quart", "price": 6.99},
             ],
         }
         cat_key = category.split(" ", 1)[-1] if " " in category else category
         raw = demo.get(cat_key, demo.get("Beef", []))
-        # Convert to simple objects
         class PObj:
             def __init__(self, d):
-                self.id = d["id"]
-                self.name = d["name"]
-                self.desc = d.get("desc", "")
-                self.price = d["price"]
+                self.id = d["id"]; self.name = d["name"]; self.desc = d.get("desc", ""); self.price = d["price"]; self.image_url = None
         products = [PObj(p) for p in raw]
 
     total = len(products)
@@ -470,12 +466,12 @@ def handle_products(to: str, session: dict, db: Session, category: str, page: in
     for p in page_products:
         desc = getattr(p, 'desc', getattr(p, 'description', ''))
         price = float(getattr(p, 'price', getattr(p, 'wholesale_price', 0)))
-        if price == 0:
+        if price <= 0:
             price = float(getattr(p, 'price', 0)) # fallback
             
-        send_product_card(to, p.name, desc, price, str(p.id), cat_emoji)
+        img_url = getattr(p, 'image_url', None)
+        send_product_card(to, p.name, desc, price, str(p.id), cat_emoji, img_url)
 
-    # Navigation buttons
     nav_buttons = []
     if end < total:
         nav_buttons.append({"id": f"next_{category}_{page+1}", "title": t(lang, "btn_next")})
@@ -493,16 +489,14 @@ def handle_products(to: str, session: dict, db: Session, category: str, page: in
 
 def handle_add_to_cart(to: str, session: dict, db: Session, product_id: str):
     lang = session["lang"]
-
-    # Find product
     product = None
     try:
         product = db.query(models.Product).filter(models.Product.id == product_id).first()
     except:
         pass
 
-    # Demo product lookup
     if not product:
+        # Fallback to demo ids
         demo_all = {
             "c1": ("Whole Chicken", 12.99), "c2": ("Chicken Breast", 8.99),
             "c3": ("Chicken Thighs", 6.99), "c4": ("Chicken Wings", 5.99),
@@ -511,8 +505,7 @@ def handle_add_to_cart(to: str, session: dict, db: Session, product_id: str):
             "l1": ("Lamb Chops", 28.99), "l2": ("Lamb Shoulder", 19.99), "l3": ("Ground Lamb", 15.99),
             "b1": ("Prime T-Bone Steak", 32.99), "b2": ("Prime Ribeye Steak", 34.99),
             "b3": ("Prime Filet Mignon", 45.99), "b4": ("Ground Beef 80/20", 9.99),
-            "s1": ("Atlantic Salmon", 14.99), "s2": ("Tilapia Fillets", 8.99), "s3": ("Shrimp (Jumbo)", 16.99),
-            "d1": ("Veal Chops", 22.99), "d2": ("Veal Ground", 18.99), "d3": ("Fresh Goat Milk", 6.99),
+            "s1": ("Atlantic Salmon", 14.99), "d1": ("Veal Chops", 22.99),
         }
         if product_id in demo_all:
             class FakeP:
@@ -521,14 +514,13 @@ def handle_add_to_cart(to: str, session: dict, db: Session, product_id: str):
             product = FakeP(product_id, *demo_all[product_id])
 
     if not product:
-        send_text(to, "❌ Product not found. Please try again.")
+        send_text(to, "❌ Product not found.")
         return
 
     price = float(getattr(product, 'price', getattr(product, 'wholesale_price', 0)))
-    if price == 0:
+    if price <= 0:
         price = float(getattr(product, 'price', 0))
 
-    # Add to cart
     session["cart"].append({
         "id": str(product.id),
         "name": product.name,
@@ -559,15 +551,12 @@ def handle_view_cart(to: str, session: dict):
         )
         return
 
-    items_text = "\n".join(
-        f"• {item['name']} ×{item['qty']}  ${item['price']*item['qty']:.2f}"
-        for item in cart
-    )
+    items_text = "\n".join(f"• {item['name']} ×{item['qty']}  ${item['price']*item['qty']:.2f}" for item in cart)
     cart_total = sum(i["price"] * i["qty"] for i in cart)
-    body = t(lang, "view_cart", count=len(cart), items=items_text, total=f"{cart_total:.2f}")
-
+    
     send_buttons(
-        to, body,
+        to, 
+        t(lang, "view_cart", count=len(cart), items=items_text, total=f"{cart_total:.2f}"),
         [
             {"id": "cart_checkout", "title": t(lang, "btn_proceed")},
             {"id": "menu_catalog", "title": t(lang, "btn_add_more")},
@@ -593,23 +582,32 @@ def handle_checkout_name(to: str, session: dict, name: str):
 def handle_checkout_phone(to: str, session: dict, phone: str):
     lang = session["lang"]
     session["checkout"]["phone"] = phone
-    send_text(to, t(lang, "preparing_payment"))
-    handle_generate_payment(to, session)
+    
+    # Generate Order ID now before payment selection
+    import random, string
+    order_id = "F2C-" + "".join(random.choices(string.digits, k=6))
+    session["pending_order_id"] = order_id
+    
+    send_buttons(
+        to,
+        "💳 How would you like to pay for your order?",
+        [
+            {"id": "pay_stripe", "title": "💳 Credit / Debit"},
+            {"id": "pay_cod", "title": "💵 Cash on Delivery"},
+            {"id": "pay_later", "title": "⏳ Pay at Store"},
+        ]
+    )
+    session["state"] = "await_payment_method"
 
 
 def handle_generate_payment(to: str, session: dict):
     lang = session["lang"]
     cart = session["cart"]
+    order_id = session["pending_order_id"]
     subtotal = sum(i["price"] * i["qty"] for i in cart)
     tax = subtotal * 0.0825
     total = subtotal + tax
 
-    # Generate order ID
-    import random, string
-    order_id = "F2C-" + "".join(random.choices(string.digits, k=6))
-    session["pending_order_id"] = order_id
-
-    # Generate Stripe link (replace with real Stripe API call)
     payment_link = f"https://pay.farm2cook.com/order/{order_id}"
     
     send_text(to, t(lang, "payment_link",
@@ -624,11 +622,9 @@ def handle_generate_payment(to: str, session: dict):
         "What would you like to do?",
         [
             {"id": "paid_confirm", "title": t(lang, "btn_paid")},
-            {"id": "pay_later", "title": t(lang, "btn_pay_later")},
             {"id": "cancel_order", "title": t(lang, "btn_cancel")},
         ]
     )
-    session["state"] = "await_payment"
     session["checkout"]["total"] = total
     session["checkout"]["subtotal"] = subtotal
 
@@ -640,13 +636,11 @@ def handle_order_confirmed(to: str, session: dict):
     order_id = session["pending_order_id"]
     store = session["store"]
 
-    items_text = "\n".join(
-        f"• {i['name']} ×{i['qty']}  ${i['price']*i['qty']:.2f}"
-        for i in cart
-    )
+    items_text = "\n".join(f"• {i['name']} ×{i['qty']}  ${i['price']*i['qty']:.2f}" for i in cart)
     total = checkout.get("total", sum(i["price"]*i["qty"] for i in cart))
     ready_time = (datetime.now() + timedelta(minutes=45)).strftime("%I:%M %p")
 
+    # The green card view replica
     send_text(to, t(lang, "order_confirmed",
         items=items_text,
         total=f"{total:.2f}",
@@ -659,26 +653,46 @@ def handle_order_confirmed(to: str, session: dict):
 
     send_text(to, t(lang, "payment_received", order_id=order_id, store=store))
 
-    # Reset session after order
+    # Final "Rate Experience" options
+    send_buttons(
+        to,
+        "Thank you for choosing Farm2Cook — *Farm Fresh, Always Halal!* 🌿\n\nPlease let us know how we did:",
+        [
+            {"id": "menu_catalog", "title": "🛒 Another Order"},
+            {"id": "rate_exp", "title": "⭐ Rate Us"},
+            {"id": "contact_store", "title": "📞 Contact Store"},
+        ]
+    )
+
     clear_session(to)
     new_session = get_session(to)
     new_session["lang"] = lang
     new_session["store"] = store
     save_session(to, new_session)
-    handle_main_menu(to, new_session)
 
 
-def handle_pay_later(to: str, session: dict):
+def handle_pay_later(to: str, session: dict, method: str = "Store"):
     lang = session["lang"]
     order_id = session["pending_order_id"]
     store = session["store"]
-    send_text(to, t(lang, "pay_later_msg", order_id=order_id, store=store))
+    
+    send_text(to, f"⏳ Order *{order_id}* confirmed via {method}!\n\nPay when you arrive at *{store}*.")
+    
+    send_buttons(
+        to,
+        "Thank you for choosing Farm2Cook! 🌿",
+        [
+            {"id": "menu_catalog", "title": "🛒 Another Order"},
+            {"id": "rate_exp", "title": "⭐ Rate Us"},
+            {"id": "contact_store", "title": "📞 Contact Store"},
+        ]
+    )
+    
     clear_session(to)
     new_session = get_session(to)
     new_session["lang"] = lang
     new_session["store"] = store
     save_session(to, new_session)
-    handle_main_menu(to, new_session)
 
 
 def handle_my_orders(to: str, session: dict, db: Session):
@@ -704,33 +718,27 @@ def handle_my_orders(to: str, session: dict, db: Session):
 # ---------------------------------------------------------------------------
 # MAIN MESSAGE ROUTER
 # ---------------------------------------------------------------------------
-
 def process_message(to: str, msg_type: str, body: str, button_id: str, db: Session):
-    """Route incoming message to correct handler based on session state"""
     session = get_session(to)
     lang = session["lang"]
     state = session["state"]
 
     print(f"[BOT] {to} | state={state} | type={msg_type} | body={body!r} | btn={button_id!r}")
 
-    # --- Button / List replies ---
     if button_id:
         bid = button_id.lower()
 
-        # Language selection
         if bid.startswith("lang_"):
             handle_lang_selected(to, session, bid.replace("lang_", ""))
             save_session(to, session)
             return
 
-        # Store selection
         if bid.startswith("store_"):
             idx = int(bid.replace("store_", ""))
             handle_store_selected(to, session, idx)
             save_session(to, session)
             return
 
-        # Category selection
         if bid.startswith("cat_"):
             cat_ref = bid.replace("cat_", "")
             if cat_ref == "cart":
@@ -744,24 +752,47 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             save_session(to, session)
             return
 
-        # Add to cart
         if bid.startswith("add_"):
             product_id = bid.replace("add_", "")
             handle_add_to_cart(to, session, db, product_id)
             save_session(to, session)
             return
 
-        # Next page of products
         if bid.startswith("next_"):
             parts = bid.split("_", 2)
-            # next_{category}_{page}
             category = parts[1] if len(parts) > 1 else session.get("browse_cat", "Beef")
             page = int(parts[2]) if len(parts) > 2 else 0
             handle_products(to, session, db, category, page)
             save_session(to, session)
             return
+            
+        if bid == "pay_stripe":
+            send_text(to, t(lang, "preparing_payment"))
+            handle_generate_payment(to, session)
+            save_session(to, session)
+            return
 
-        # Navigation
+        if bid == "pay_cod":
+            handle_pay_later(to, session, "Cash on Delivery")
+            save_session(to, session)
+            return
+            
+        if bid == "pay_later":
+            handle_pay_later(to, session, "Pay at Store")
+            save_session(to, session)
+            return
+            
+        if bid == "rate_exp":
+            send_text(to, "🙏 Thank you! Your feedback helps us improve Farm2Cook.")
+            handle_main_menu(to, session)
+            save_session(to, session)
+            return
+            
+        if bid == "contact_store":
+            send_text(to, f"📞 Contact your {session.get('store', 'nearest')} store at support@farm2cook.com or call +1 555-0192.")
+            save_session(to, session)
+            return
+
         if bid == "nav_back_cat":
             handle_category_select(to, session)
             save_session(to, session)
@@ -800,11 +831,6 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             save_session(to, session)
             return
 
-        if bid == "pay_later":
-            handle_pay_later(to, session)
-            save_session(to, session)
-            return
-
         if bid == "cancel_order":
             session["cart"] = []
             send_text(to, t(lang, "order_cancelled"))
@@ -817,10 +843,8 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             save_session(to, session)
             return
 
-    # --- Text message handling ---
     body_upper = body.strip().upper()
 
-    # Always restart on Hi/Hello/Start
     if any(w in body_upper for w in ["HI", "HELLO", "HEY", "START", "MARHABA", "SALAM", "SALAAM"]):
         clear_session(to)
         new_session = get_session(to)
@@ -828,7 +852,6 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
         save_session(to, new_session)
         return
 
-    # Quick commands
     if "CART" in body_upper:
         handle_view_cart(to, session)
         save_session(to, session)
@@ -840,12 +863,6 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
         save_session(to, session)
         return
 
-    if "ORDER" in body_upper and "MENU" not in body_upper:
-        handle_my_orders(to, session, db)
-        save_session(to, session)
-        return
-
-    # State-based text input (for checkout flow)
     if state == "checkout_name":
         handle_checkout_name(to, session, body.strip())
         save_session(to, session)
@@ -856,7 +873,6 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
         save_session(to, session)
         return
 
-    # Default: show main menu or welcome
     if state in ("welcome", "lang_select") or not session.get("store"):
         clear_session(to)
         new_session = get_session(to)
@@ -866,10 +882,6 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
         handle_main_menu(to, session)
         save_session(to, session)
 
-
-# ---------------------------------------------------------------------------
-# FASTAPI ROUTES
-# ---------------------------------------------------------------------------
 
 @router.get("/webhook")
 def verify_webhook(
