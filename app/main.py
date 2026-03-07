@@ -110,36 +110,56 @@ async def meta_webhook_verify(
     return PlainTextResponse(content="Forbidden", status_code=403)
 
 
+import httpx
+
 @app.post("/webhook")
 async def meta_webhook_receive(request: Request):
     """
-    Receive incoming WhatsApp messages from Meta Cloud API (POST).
-    Meta requires a 200 response within 5 seconds.
+    Receive incoming WhatsApp messages from Meta Cloud API (POST) and auto-reply.
     """
     try:
-        body = await request.json()
-        logger.info(f"📩 WhatsApp webhook received: {body}")
+        data = await request.json()
+        logger.info(f"📩 WhatsApp webhook received: {data}")
 
-        # Extract message details if present
-        if "entry" in body:
-            for entry in body.get("entry", []):
-                for change in entry.get("changes", []):
-                    value = change.get("value", {})
-                    if "messages" in value:
-                        for message in value["messages"]:
-                            from_number = message.get("from", "unknown")
-                            msg_type = message.get("type", "unknown")
-                            if msg_type == "text":
-                                text = message.get("text", {}).get("body", "")
-                                logger.info(f"💬 Message from {from_number}: {text}")
-                            else:
-                                logger.info(f"📎 {msg_type} message from {from_number}")
+        if data.get("object") == "whatsapp_business_account":
+            entry = data.get("entry", [])[0]
+            changes = entry.get("changes", [])[0]
+            value = changes.get("value", {})
+            
+            if "messages" in value:
+                message = value["messages"][0]
+                from_number = message["from"]
+                msg_text = message.get("text", {}).get("body", "")
+                
+                logger.info(f"💬 Message from {from_number}: {msg_text}")
+                
+                # Send auto-reply
+                reply_text = f"Hello! You said: {msg_text}"
+                await send_whatsapp_message(from_number, reply_text)
 
     except Exception as e:
         logger.error(f"Error processing webhook: {e}")
 
     # Always return 200 to Meta (required)
     return {"status": "ok"}
+
+
+# ✅ Send Message Function
+async def send_whatsapp_message(to: str, text: str):
+    url = f"https://graph.facebook.com/v22.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+    headers = {
+        "Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}",
+        "Content-Type": "application/json"
+    }
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to,
+        "type": "text",
+        "text": {"body": text}
+    }
+    async with httpx.AsyncClient() as client:
+        response = await client.post(url, json=payload, headers=headers)
+        logger.info(f"Sent reply: {response.json()}")
 
 
 # ─── Static Files ──────────────────────────────────────────────────────
