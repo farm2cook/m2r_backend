@@ -23,6 +23,7 @@ def read_orders(
     customer_id: int = None, # Added customer_id filter
     driver_id: int = None, # NEW: Filter for Driver App
     unpaid_only: bool = False, # NEW: Filter for invoice generation
+    source: str = None, # NEW: Filter by order_source (web, whatsapp, offline)
     current_user: models.User = Depends(deps.get_current_active_user),
 ) -> Any:
     """
@@ -39,6 +40,10 @@ def read_orders(
             selectinload(models.Order.items)
         ).order_by(models.Order.created_at.desc())
         
+        # Source Filtering
+        if source:
+            query = query.filter(models.Order.order_source == source)
+            
         # Date Filtering
         if month and year:
             from sqlalchemy import extract
