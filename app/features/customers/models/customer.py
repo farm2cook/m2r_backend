@@ -66,6 +66,10 @@ class Customer(Base, TimestampMixin):
     # Group Association
     group_id = Column(Integer, ForeignKey("customer_groups.id"), nullable=True)
 
+    # Meat2Restaurant Redesign Fields
+    whatsapp_opted_in = Column(Boolean, default=True)
+    preferred_location = Column(String(100), nullable=True)
+
     orders = relationship("Order", back_populates="customer")
     invoices = relationship("Invoice", back_populates="customer")
     membership = relationship("Membership", uselist=False, back_populates="customer")

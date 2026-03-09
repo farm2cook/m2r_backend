@@ -35,6 +35,13 @@ class Order(Base, TimestampMixin):
     discount_amount = Column(Float, default=0.0) # NEW: Value of discount applied
     order_source = Column(String(20), default="web") # NEW: web, whatsapp, offline
     
+    # Meat2Restaurant Redesign Fields
+    pickup_time = Column(DateTime, nullable=True)
+    delivery_type = Column(String(20), default="pickup") # pickup, delivery
+    delivery_address = Column(String(500), nullable=True)
+    reminder_30_sent = Column(Boolean, default=False)
+    reminder_ready_sent = Column(Boolean, default=False)
+    
     customer = relationship("Customer", back_populates="orders")
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
     invoices = relationship("Invoice", back_populates="order")
@@ -42,6 +49,20 @@ class Order(Base, TimestampMixin):
     shipment = relationship("Shipment", uselist=False, back_populates="order")
     
     status_updates = relationship("OrderStatusUpdate", back_populates="order", cascade="all, delete-orphan")
+    ratings = relationship("Rating", back_populates="order")
+
+class Rating(Base):
+    __tablename__ = "ratings"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id"), index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), index=True)
+    stars = Column(Integer, nullable=False) # 1-5
+    comment = Column(String(1000), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    order = relationship("Order", back_populates="ratings")
+    customer = relationship("Customer")
 
 class OrderStatusUpdate(Base):
     __tablename__ = "order_status_updates"
