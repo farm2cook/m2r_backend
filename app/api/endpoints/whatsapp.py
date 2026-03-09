@@ -629,12 +629,72 @@ def handle_generate_payment(to: str, session: dict):
     session["checkout"]["subtotal"] = subtotal
 
 
-def handle_order_confirmed(to: str, session: dict):
+def _create_whatsapp_order(to: str, session: dict, db: Session, payment_status: str):
+    cart = session["cart"]
+    checkout = session["checkout"]
+    store = session["store"]
+    
+    # 1. Get or Create Customer
+    customer = db.query(models.Customer).filter(models.Customer.phone == to).first()
+    if not customer:
+        customer = models.Customer(
+            name=checkout.get("name", "WhatsApp User"),
+            phone=to,
+            customer_type="retail",
+            status="active"
+        )
+        db.add(customer)
+        db.flush()
+
+    # 2. Create Order
+    total = checkout.get("total", sum(i["price"]*i["qty"] for i in cart))
+    new_order = models.Order(
+        customer_id=customer.id,
+        total_amount=total,
+        status="confirmed",
+        order_source="whatsapp",
+        payment_status=payment_status,
+        notes=f"Pickup at {store}. WhatsApp Order. Contact: {checkout.get('name')}",
+    )
+    db.add(new_order)
+    db.flush()
+
+    # 3. Create Items
+    for item in cart:
+        try:
+            pid = int(item["id"])
+            order_item = models.OrderItem(
+                order_id=new_order.id,
+                product_id=pid,
+                quantity=item["qty"],
+                unit_price=item["price"],
+                total_price=item["price"] * item["qty"]
+            )
+            db.add(order_item)
+            
+            # Reduce stock
+            product = db.query(models.Product).filter(models.Product.id == pid).first()
+            if product:
+                product.stock_quantity -= item["qty"]
+                db.add(product)
+        except ValueError:
+            pass # Demo products
+            
+    db.commit()
+    return new_order.id
+
+def handle_order_confirmed(to: str, session: dict, db: Session):
     lang = session["lang"]
     cart = session["cart"]
     checkout = session["checkout"]
     order_id = session["pending_order_id"]
     store = session["store"]
+    
+    try:
+        real_id = _create_whatsapp_order(to, session, db, payment_status="paid")
+        order_id = f"#{real_id} ({order_id})"
+    except Exception as e:
+        print(f"[WA DB ERRROR] {e}")
 
     items_text = "\n".join(f"• {i['name']} ×{i['qty']}  ${i['price']*i['qty']:.2f}" for i in cart)
     total = checkout.get("total", sum(i["price"]*i["qty"] for i in cart))
@@ -671,10 +731,16 @@ def handle_order_confirmed(to: str, session: dict):
     save_session(to, new_session)
 
 
-def handle_pay_later(to: str, session: dict, method: str = "Store"):
+def handle_pay_later(to: str, session: dict, method: str, db: Session):
     lang = session["lang"]
     order_id = session["pending_order_id"]
     store = session["store"]
+    
+    try:
+        real_id = _create_whatsapp_order(to, session, db, payment_status="pending")
+        order_id = f"#{real_id} ({order_id})"
+    except Exception as e:
+        print(f"[WA DB ERRROR] {e}")
     
     send_text(to, f"⏳ Order *{order_id}* confirmed via {method}!\n\nPay when you arrive at *{store}*.")
     
@@ -773,12 +839,12 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             return
 
         if bid == "pay_cod":
-            handle_pay_later(to, session, "Cash on Delivery")
+            handle_pay_later(to, session, "Cash on Delivery", db)
             save_session(to, session)
             return
             
         if bid == "pay_later":
-            handle_pay_later(to, session, "Pay at Store")
+            handle_pay_later(to, session, "Pay at Store", db)
             save_session(to, session)
             return
             
@@ -827,7 +893,7 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             return
 
         if bid == "paid_confirm":
-            handle_order_confirmed(to, session)
+            handle_order_confirmed(to, session, db)
             save_session(to, session)
             return
 

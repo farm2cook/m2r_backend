@@ -53,6 +53,7 @@ class OrderBase(BaseModel):
     po_number: Optional[str] = None
     delivery_fee: float = 0.0
     platform_fee: float = 0.0
+    order_source: Optional[str] = "web"
 
 class OrderCreate(OrderBase):
     items: List[OrderItemCreate]
@@ -83,6 +84,7 @@ class OrderInDBBase(OrderBase):
     shipment: Optional[ShipmentOut] = None # CORRECTED: Use ShipmentOut for proper serialization
     status_updates: List[OrderStatusUpdate] = []
     delivery_otp: Optional[str] = None
+    order_source: Optional[str] = "web"
 
     class Config:
         from_attributes = True

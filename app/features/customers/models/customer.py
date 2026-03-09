@@ -12,6 +12,7 @@ class CustomerType(str, enum.Enum):
     B2B = "b2b"
     WHOLESALE = "wholesale"
     DIRECT = "direct"
+    RETAIL = "retail"
 
 
 class BillingCycle(str, enum.Enum):

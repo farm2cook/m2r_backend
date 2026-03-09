@@ -186,7 +186,8 @@ def create_order(
         payment_terms=order_in.payment_terms,
         delivery_fee=order_in.delivery_fee,
         platform_fee=order_in.platform_fee,
-        delivery_otp=otp
+        delivery_otp=otp,
+        order_source=order_in.order_source
     )
     db.add(order)
     db.flush()

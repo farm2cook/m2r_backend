@@ -33,6 +33,7 @@ class Order(Base, TimestampMixin):
     location_id = Column(Integer, ForeignKey("locations.id"), nullable=True, index=True)
     promotion_id = Column(Integer, ForeignKey("promotions.id"), nullable=True) # NEW: Link to applied promo
     discount_amount = Column(Float, default=0.0) # NEW: Value of discount applied
+    order_source = Column(String(20), default="web") # NEW: web, whatsapp, offline
     
     customer = relationship("Customer", back_populates="orders")
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
