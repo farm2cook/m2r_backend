@@ -630,9 +630,9 @@ def handle_generate_payment(to: str, session: dict):
 
 
 def _create_whatsapp_order(to: str, session: dict, db: Session, payment_status: str):
-    cart = session["cart"]
-    checkout = session["checkout"]
-    store = session["store"]
+    cart = session.get("cart", [])
+    checkout = session.get("checkout", {})
+    store = session.get("store", "Main Store")
     
     # 1. Get or Create Customer
     customer = db.query(models.Customer).filter(models.Customer.phone == to).first()
