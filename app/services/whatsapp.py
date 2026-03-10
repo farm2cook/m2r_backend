@@ -128,12 +128,144 @@ class WhatsAppService:
         body = f"📄 Farm2Cook B2B: Invoice #{invoice_id} is generated. Amount Due: ${amount}. Payment Terms: Due by {due_date}."
         return self.send_message(to, body)
 
-    def send_interactive_buttons(self, to: str, body: str, buttons: list) -> bool:
-        # For Meta, this would be a different payload, but for now we fallback to text
-        return self.send_message(to, body)
+    def send_interactive_buttons(self, to: str, body: str, buttons: list, footer: str = "") -> bool:
+        """
+        Send Meta Quick Reply buttons. 
+        buttons: list of {"id": "btn1", "title": "Click me"}
+        """
+        if not self.meta_enabled:
+            btn_text = "\n".join([f"- {b['title']}" for b in buttons])
+            return self.send_message(to, f"{body}\n\n{btn_text}")
 
-    def send_list_message(self, to: str, body: str, button_text: str, sections: list) -> bool:
-        # For Meta, this would be a different payload, but for now we fallback to text
-        return self.send_message(to, body)
+        clean_to = to.replace("whatsapp:", "").replace("+", "")
+        url = f"https://graph.facebook.com/v18.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+        headers = {
+            "Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}",
+            "Content-Type": "application/json"
+        }
+        
+        btns = [{"type": "reply", "reply": {"id": b["id"], "title": b["title"][:20]}} for b in buttons[:3]]
+        
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": clean_to,
+            "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "body": {"text": body},
+                "action": {"buttons": btns}
+            }
+        }
+        if footer:
+            payload["interactive"]["footer"] = {"text": footer[:60]}
+
+        try:
+            response = requests.post(url, headers=headers, json=payload, timeout=10)
+            response.raise_for_status()
+            return True
+        except Exception as e:
+            logger.error(f"Failed to send Meta Interactive Buttons: {e}")
+            return False
+
+    def send_list_message(self, to: str, header: str, body: str, button_label: str, sections: list, footer: str = "") -> bool:
+        """
+        Send Meta List message.
+        sections: list of {"title": "S1", "rows": [{"id": "r1", "title": "Row 1", "description": "Desc"}]}
+        """
+        if not self.meta_enabled:
+            list_text = f"--- {header} ---\n{body}\n\n"
+            for s in sections:
+                list_text += f"[{s['title']}]\n"
+                for r in s['rows']:
+                    list_text += f"- {r['title']}: {r.get('description', '')}\n"
+            return self.send_message(to, list_text)
+
+        clean_to = to.replace("whatsapp:", "").replace("+", "")
+        url = f"https://graph.facebook.com/v18.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+        headers = {
+            "Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}",
+            "Content-Type": "application/json"
+        }
+        
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": clean_to,
+            "type": "interactive",
+            "interactive": {
+                "type": "list",
+                "header": {"type": "text", "text": header[:60]},
+                "body": {"text": body},
+                "action": {
+                    "button": button_label[:20],
+                    "sections": sections
+                }
+            }
+        }
+        if footer:
+            payload["interactive"]["footer"] = {"text": footer[:60]}
+
+        try:
+            response = requests.post(url, headers=headers, json=payload, timeout=10)
+            response.raise_for_status()
+            return True
+        except Exception as e:
+            logger.error(f"Failed to send Meta List Message: {e}")
+            return False
+
+    def upload_media(self, file_path: str, file_type: str = "application/pdf") -> str:
+        """
+        Upload media to Meta and return media_id.
+        """
+        if not self.meta_enabled:
+            return "mock_media_id"
+
+        url = f"https://graph.facebook.com/v18.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/media"
+        headers = {
+            "Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}"
+        }
+        files = {
+            "file": (os.path.basename(file_path), open(file_path, "rb"), file_type),
+            "messaging_product": (None, "whatsapp")
+        }
+        try:
+            response = requests.post(url, headers=headers, files=files, timeout=30)
+            response.raise_for_status()
+            return response.json().get("id")
+        except Exception as e:
+            logger.error(f"Failed to upload Meta Media: {e}")
+            return None
+
+    def send_document(self, to: str, media_id: str, filename: str) -> bool:
+        """
+        Send a document using media_id.
+        """
+        if not self.meta_enabled:
+            return self.send_message(to, f"📄 Document: {filename} (ID: {media_id})")
+
+        clean_to = to.replace("whatsapp:", "").replace("+", "")
+        url = f"https://graph.facebook.com/v18.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+        headers = {
+            "Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}",
+            "Content-Type": "application/json"
+        }
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": clean_to,
+            "type": "document",
+            "document": {
+                "id": media_id,
+                "filename": filename
+            }
+        }
+        try:
+            response = requests.post(url, headers=headers, json=payload, timeout=10)
+            response.raise_for_status()
+            return True
+        except Exception as e:
+            logger.error(f"Failed to send Meta Document: {e}")
+            return False
 
 whatsapp_service = WhatsAppService()
