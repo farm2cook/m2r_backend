@@ -19,7 +19,7 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 STRINGS = {
     "en": {
-        "welcome": "Welcome to Meat2Restaurant\nI am your Order Assistant. I will help you browse fresh meat products and place your order.",
+        "welcome": "Welcome to Meat2Restaurant. I am your Order Assistant. I will help you browse fresh meat products and place your order.",
         "welcome_back": "👋 Welcome back, {name}!\nYour store: {store} ✅",
         "smart_reorder_prompt": "⚡ *Quick Reorder Available!*\nYour top items:\n{top_items}\nTotal: ${total}\n\nWould you like to order these again?",
         "catalogue_header": "🌿 *{store} Catalogue*\nTap an item below to add 1 box (40 lbs) to your cart.",
@@ -34,7 +34,10 @@ STRINGS = {
         "order_confirmed_header": "🎉 *Order Confirmed!*",
         "order_confirmed_footer": "━━━━━━━━━━━━━━━━━━━━\n🆔 Order: *{order_id}*\n📍 Store: {store}\n⏰ {type}: {time}\n👤 Name: {name}\n💰 Paid: ${total}\n\n📄 Your PDF invoice is attached below.",
         "order_cancelled": "❌ Order has been cancelled.",
-        "help_text": "🆘 *Meat2Restaurant Help*\n\n*Commands:*\n• Send *Hi* to start\n• Send *Cart* to view cart",
+        "error_generic": "⚠️ Something went wrong. Type 'Hi' to restart.",
+        "btn_catalog": "🛒 Browse Products",
+        "btn_view_cart": "🛍️ View Cart",
+        "btn_help": "❓ Help",
     }
 }
 
@@ -202,23 +205,32 @@ def handle_welcome(to: str, session: dict, db: Session):
             if order_count >= 3:
                 # Mocking top items logic
                 items_summary = "- Fresh Goat Curry Cut — 2 boxes\n- Whole Chicken — 1 box"
-                whatsapp_service.send_interactive_buttons(
+                whatsapp_service.send_buttons(
                     to,
                     t("en", "smart_reorder_prompt", top_items=items_summary, total="187.50"),
                     [
                         {"id": "reorder_confirm", "title": "✅ Order These"},
-                        {"id": "menu_catalog", "title": "🛒 Browse All"}
+                        {"id": "menu_catalog", "title": t("en", "btn_catalog")}
                     ]
                 )
             else:
-                handle_catalogue(to, session, db)
+                # If less than 3 orders, just show catalog
+                whatsapp_service.send_buttons(
+                    to,
+                    "What would you like to do?",
+                    [
+                        {"id": "menu_catalog", "title": t("en", "btn_catalog")},
+                        {"id": "menu_cart", "title": t("en", "btn_view_cart")},
+                        {"id": "menu_help", "title": t("en", "btn_help")}
+                    ]
+                )
             
             session["state"] = "returning_welcome"
             return
 
     # First time user: Literal Welcome + Store Selection
     whatsapp_service.send_text(to, t("en", "welcome"))
-    whatsapp_service.send_interactive_buttons(
+    whatsapp_service.send_buttons(
         to,
         "📍 Select your store location:",
         [
@@ -272,7 +284,7 @@ def handle_catalogue(to: str, session: dict, db: Session):
             })
         sections.append({"title": f"{emoji} {cat_name}", "rows": rows})
 
-    whatsapp_service.send_list(
+    whatsapp_service.send_list_message(
         to,
         header="Meat2Restaurant Catalogue",
         body=f"🌿 *{store} Store Meats*\nTap any item below to add 1 box to your cart instantly.",
@@ -338,7 +350,7 @@ def handle_cart_update(to: str, session: dict, db: Session, product_id: str, box
         [
             {"id": f"dec_{product_id}", "title": "➖"},
             {"id": f"inc_{product_id}", "title": "➕"},
-            {"id": "menu_cart", "title": f"🛒 View Cart ({len(session['cart'])})"}
+            {"id": "menu_cart", "title": "🛒 View Cart"}
         ]
     )
     session["state"] = "qty_control"
@@ -389,9 +401,9 @@ def handle_view_cart(to: str, session: dict):
         to,
         body,
         [
-            {"id": "cart_checkout", "title": "✅ Checkout"},
-            {"id": "cart_edit", "title": "✏️ Edit Cart"},
-            {"id": "cart_clear", "title": "🗑️ Clear Cart"}
+            {"id": "cart_checkout", "title": "🚢 Checkout"},
+            {"id": "cart_edit", "title": "✏️ Modify Qty"},
+            {"id": "cart_clear", "title": "❌ Clear Cart"}
         ]
     )
     session["state"] = "cart_view"
@@ -434,8 +446,8 @@ def handle_checkout_phone(to: str, session: dict, phone: str):
         to,
         t("en", "select_delivery_type"),
         [
-            {"id": "del_pickup", "title": "🏪 Store Pickup"},
-            {"id": "del_home", "title": "🚚 Home Delivery"}
+            {"id": "del_pickup", "title": "Pickup"},
+            {"id": "del_home", "title": "Delivery"}
         ]
     )
     session["state"] = "awaiting_delivery_type"
