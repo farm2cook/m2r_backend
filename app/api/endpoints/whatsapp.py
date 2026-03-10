@@ -19,20 +19,20 @@ router = APIRouter()
 # ---------------------------------------------------------------------------
 STRINGS = {
     "en": {
-        "welcome": "🥩 *Welcome to Meat2Restaurant!*\n\nYour trusted Zabiha Halal butcher. Fresh cuts. Fast pickup. Easy ordering.\n\nPlease select your store:",
-        "welcome_back": "👋 *Welcome back, {name}!*\n\nYour store: *{store}* ✅\nLast order: {last_order}\n\nWould you like to reorder?",
-        "smart_reorder_prompt": "⚡ *Quick Reorder Available!*\n\nYour top items:\n{top_items}\n\n*Total: ${total}*",
+        "welcome": "🥩 *Welcome to Meat2Restaurant!*\nYour trusted Zabiha Halal butcher.\nFresh cuts. Fast pickup. Easy ordering.\n\n📍 Select your store:",
+        "welcome_back": "👋 Welcome back, {name}!\nYour store: {store} ✅",
+        "smart_reorder_prompt": "⚡ *Quick Reorder Available!*\nYour top items:\n{top_items}\n\n*Total: ${total}*",
         "catalogue_header": "🌿 *Fresh Products — {store} Store*\nTap ➕ to add · Tap 🛒 anytime to checkout\n─────────────────────────",
-        "qty_prompt": "➕ *{name} added!*\n\nHow many boxes?\n📦 1 box = 40 lbs = ${box_price:.2f}",
-        "qty_control": "✅ *{name}*\n📦 {qty} Box ({weight} lbs) · ${total:.2f}\n\nChange quantity:",
+        "qty_prompt": "➕ *{name}* added!\n📦 1 box = 40 lbs = ${box_price:.2f}",
+        "qty_control": "✅ *{name}*\n📦 {qty} Boxes ({weight} lbs) · ${total:.2f}",
         "cart_header": "🛒 *Your Cart — {store} Store*\n━━━━━━━━━━━━━━━━━━━━",
-        "cart_footer": "━━━━━━━━━━━━━━━━━━━━\n📦 Total Items: {count} products\n⚖️ Total Weight: {weight} lbs\n💰 Subtotal: ${subtotal:.2f}\n🧾 Tax (8.25%): ${tax:.2f}\n💵 *Total: ${total:.2f}*",
-        "select_delivery_type": "🚗 *How would you like to receive your order?*",
-        "select_pickup_time": "⏰ *Select your pickup time:*\n📍 {store} Store\n📞 Ready in ~45 min after confirmation",
+        "cart_footer": "━━━━━━━━━━━━━━━━━━━━\n📦 Total: {count} products\n⚖️ Weight: {weight} lbs\n💰 Subtotal: ${subtotal:.2f}\n🧾 Tax (8.25%): ${tax:.2f}\n💵 *Total: ${total:.2f}*",
+        "select_delivery_type": "🚗 *How would you like your order?*",
+        "select_pickup_time": "⏰ *Select pickup time:*\n📍 {store} Store",
         "payment_selection": "💳 *Select payment method:*",
-        "payment_ready": "💳 *Secure Payment Ready!*\n\n🔗 [{link} →]\n⏳ Link expires in 15 minutes\n\nSubtotal: ${subtotal:.2f}\nTax: ${tax:.2f}\n*Total: ${total:.2f}*",
+        "payment_ready": "💳 *Secure Payment Ready!*\n🔗 [Pay ${total:.2f} →]\n⏳ Expires in 15 minutes",
         "order_confirmed_header": "🎉 *Order Confirmed!*\n━━━━━━━━━━━━━━━━━━━━",
-        "order_confirmed_footer": "━━━━━━━━━━━━━━━━━━━━\n💵 Total Paid: ${total:.2f}\n📍 Pickup: {store}\n⏰ Ready by: {time}\n👤 Name: {name}\n📋 Order ID: {order_id}\n━━━━━━━━━━━━━━━━━━━━\n🗺️ [Get Directions →]",
+        "order_confirmed_footer": "━━━━━━━━━━━━━━━━━━━━\n💵 Total: ${total:.2f}\n📍 Pickup: {store}\n⏰ Ready by: {time}\n👤 Name: {name}\n📋 Order ID: {order_id}\n━━━━━━━━━━━━━━━━━━━━\n📄 Invoice sent below ↓",
         "order_cancelled": "❌ Order cancelled. Your cart has been cleared.",
         "help_text": "🆘 *Meat2Restaurant Help*\n\n*Commands:*\n• Send *Hi* to start\n• Send *Cart* to view cart",
     }
@@ -52,8 +52,6 @@ STORES = [
     "Dallas, TX",
     "Austin, TX",
 ]
-
-CATEGORIES = ["🐔 Chicken", "🐐 Goat", "🐑 Lamb", "🥩 Beef", "🐟 Seafood", "🥛 Dairy & Veal"]
 
 
 # ---------------------------------------------------------------------------
@@ -193,209 +191,120 @@ def handle_welcome(to: str, session: dict, db: Session):
         last_order = db.query(models.Order).filter(models.Order.customer_id == customer.id).order_by(models.Order.id.desc()).first()
         if last_order:
             session["store"] = last_order.notes or STORES[0] # Fallback
-            items_summary = ", ".join([f"{item.quantity}x {item.product.name}" for item in last_order.items[:2]])
             
+            # Simple Welcome Back
             whatsapp_service.send_interactive_buttons(
                 to,
-                t("en", "welcome_back", name=customer.name or "Friend", store=session["store"], last_order=items_summary),
+                t("en", "welcome_back", name=customer.name or "Friend", store=session["store"]),
                 [
                     {"id": "reorder_last", "title": "🔁 Reorder Same"},
                     {"id": "menu_catalog", "title": "🛒 Browse Products"},
                     {"id": "menu_orders", "title": "📦 My Orders"}
                 ]
             )
+            
+            # Smart Reorder (if 3+ orders)
+            order_count = db.query(models.Order).filter(models.Order.customer_id == customer.id).count()
+            if order_count >= 3:
+                # Mocking top items logic for now
+                items_summary = "- Fresh Goat Curry Cut — 2 boxes\n- Whole Chicken — 1 box"
+                whatsapp_service.send_interactive_buttons(
+                    to,
+                    t("en", "smart_reorder_prompt", top_items=items_summary, total="187.50"),
+                    [
+                        {"id": "reorder_confirm", "title": "✅ Order These"},
+                        {"id": "reorder_modify", "title": "✏️ Modify"},
+                        {"id": "menu_catalog", "title": "🛒 Browse All"}
+                    ]
+                )
             session["state"] = "returning_welcome"
             return
 
     # First time user or no history
-    whatsapp_service.send_text(to, t("en", "welcome"))
-    handle_store_select(to, session)
-
-def handle_store_select(to: str, session: dict):
-    rows = [{"id": f"store_{i}", "title": s[:24]} for i, s in enumerate(STORES)]
-    whatsapp_service.send_list_message(
+    whatsapp_service.send_buttons(
         to,
-        header="📍 select store",
-        body="Please select your store location:",
-        button_label="Choose Store",
-        sections=[{"title": "Available Stores", "rows": rows}]
+        body=t("en", "welcome"),
+        buttons=[
+            {"id": "store_0", "title": "📍 Dallas, TX"},
+            {"id": "store_1", "title": "📍 Austin, TX"}
+        ]
     )
     session["state"] = "store_select"
 
-def handle_store_selected(to: str, session: dict, store_index: int):
+def handle_store_selected(to: str, session: dict, db: Session, store_index: int):
     store = STORES[store_index]
     session["store"] = store
-    handle_category_select(to, session)
+    handle_catalogue(to, session, db)
 
-
-def handle_main_menu(to: str, session: dict):
-    lang = session["lang"]
-    cart_count = len(session["cart"])
-    cart_btn_title = f"🛒 Cart ({cart_count})" if cart_count else t(lang, "btn_view_cart")
-
-    send_buttons(
-        to,
-        body=t(lang, "main_menu"),
-        buttons=[
-            {"id": "menu_catalog", "title": t(lang, "btn_catalog")},
-            {"id": "menu_cart", "title": cart_btn_title},
-            {"id": "menu_help", "title": t(lang, "btn_help")},
-        ]
-    )
-    session["state"] = "main_menu"
-
-
-def handle_category_select(to: str, session: dict, db: Session):
+def handle_catalogue(to: str, session: dict, db: Session, page: int = 0):
     store = session.get("store", STORES[0])
-    
-    # Fetch products grouped by category
-    cats_data = {}
-    products = db.query(models.Product).filter(models.Product.status == "active").all()
-    
-    if not products:
-        # Demo data if DB is empty
-        products = [
-            {"id": "1", "name": "Fresh Goat Curry Cut", "category": "Goat", "price": 8.99},
-            {"id": "2", "name": "Fresh Mutton Curry Cut", "category": "Mutton", "price": 8.49},
-            {"id": "3", "name": "Fresh Whole Chicken", "category": "Chicken", "price": 3.99},
-        ]
-
-    for p in products:
-        c = getattr(p, 'category', 'General')
-        if c not in cats_data: cats_data[c] = []
-        cats_data[c].append(p)
-
-    sections = []
-    for c, items in cats_data.items():
-        rows = []
-        for i in items[:10]: # Max 10 per section limit
-            price = float(getattr(i, 'wholesale_price', getattr(i, 'price', 0)))
-            rows.append({
-                "id": f"prod_{i.id}",
-                "title": i.name[:24],
-                "description": f"${price:.2f}/lb • 1 box = 40 lbs"
-            })
-        sections.append({"title": c[:24], "rows": rows})
-
-    whatsapp_service.send_list_message(
-        to,
-        header=f"🌿 {store} Catalogue",
-        body=t("en", "catalogue_header", store=store),
-        button_label="Browse Meats",
-        sections=sections[:10] # Max 10 sections limit
-    )
-    session["state"] = "catalogue_view"
-
-def handle_product_card(to: str, session: dict, db: Session, product_id: str):
-    product = db.query(models.Product).filter(models.Product.id == product_id).first()
-    if not product: return
-    
-    price = float(product.wholesale_price or product.price or 0)
-    box_price = price * 40 # 1 box = 40 lbs
-    
-    body = f"🐐 *{product.name}*\n━━━━━━━━━━━━━━━━━━━━\n📦 1 Box = 40 lbs\n💰 ${price:.2f}/lb · Box Price: ${box_price:.2f}\n🏷️ Zabiha Halal Certified\n✅ In Stock"
-    
-    whatsapp_service.send_interactive_buttons(
-        to,
-        body,
-        [
-            {"id": f"add_{product_id}_1", "title": "➕ Add 1 Box"},
-            {"id": f"prod_details_{product_id}", "title": "📋 Details"},
-            {"id": "menu_catalog", "title": "🛒 Back to List"}
-        ]
-    )
-    session["state"] = "product_card_view"
-
-
-def handle_products(to: str, session: dict, db: Session, category: str, page: int = 0):
-    lang = session["lang"]
     PAGE_SIZE = 3
-    products = []
     
-    try:
-        cat_keyword = category.split(" ", 1)[-1] if " " in category else category
-        all_products = db.query(models.Product).filter(
-            models.Product.name.ilike(f"%{cat_keyword}%") |
-            (models.Product.category.ilike(f"%{cat_keyword}%") if hasattr(models.Product, 'category') else False)
-        ).all()
-        products = all_products
-    except Exception as e:
-        print(f"[DB] Product query error: {e}")
-
+    products = db.query(models.Product).filter(models.Product.status == "active").all()
     if not products:
-        demo = {
-            "Chicken": [
-                {"id": "c1", "name": "Whole Chicken", "desc": "2.5–3.5 lbs · Bone-In", "price": 12.99},
-                {"id": "c2", "name": "Chicken Breast", "desc": "Boneless · 1 lb pack", "price": 8.99},
-                {"id": "c3", "name": "Chicken Thighs", "desc": "Bone-In · 1 lb pack", "price": 6.99},
-                {"id": "c4", "name": "Chicken Wings", "desc": "1 lb pack", "price": 5.99},
-            ],
-            "Goat": [
-                {"id": "g1", "name": "Premium Baby Goat — Bone-In", "desc": "2.0–2.2 lbs · Halal", "price": 27.49},
-                {"id": "g2", "name": "Goat Curry Cut — Mixed", "desc": "1 lb pack", "price": 22.99},
-                {"id": "g3", "name": "Goat Leg Pieces (Bone-In)", "desc": "1 lb pack", "price": 24.99},
-                {"id": "g4", "name": "Goat Chops", "desc": "1 lb pack", "price": 26.99},
-            ],
-            "Lamb": [
-                {"id": "l1", "name": "Lamb Chops", "desc": "1 lb pack · Bone-In", "price": 28.99},
-                {"id": "l2", "name": "Lamb Shoulder", "desc": "Bone-In · per lb", "price": 19.99},
-                {"id": "l3", "name": "Ground Lamb", "desc": "1 lb pack", "price": 15.99},
-            ],
-            "Beef": [
-                {"id": "b1", "name": "Prime T-Bone Steak", "desc": "Per lb", "price": 32.99},
-                {"id": "b2", "name": "Prime Ribeye Steak", "desc": "Per lb", "price": 34.99},
-                {"id": "b3", "name": "Prime Filet Mignon", "desc": "Per lb", "price": 45.99},
-                {"id": "b4", "name": "Ground Beef 80/20", "desc": "1 lb pack", "price": 9.99},
-            ],
-            "Seafood": [
-                {"id": "s1", "name": "Atlantic Salmon", "desc": "Per lb · Fresh", "price": 14.99},
-            ],
-            "Dairy & Veal": [
-                {"id": "d1", "name": "Veal Chops", "desc": "Per lb · Bone-In", "price": 22.99},
-            ],
-        }
-        cat_key = category.split(" ", 1)[-1] if " " in category else category
-        raw = demo.get(cat_key, demo.get("Beef", []))
-        class PObj:
-            def __init__(self, d):
-                self.id = d["id"]; self.name = d["name"]; self.desc = d.get("desc", ""); self.price = d["price"]; self.image_url = None
-        products = [PObj(p) for p in raw]
+        # Fallback demo data
+        return whatsapp_service.send_text(to, "Sorry, no products available in this store currently.")
 
     total = len(products)
     start = page * PAGE_SIZE
     end = min(start + PAGE_SIZE, total)
     page_products = products[start:end]
 
-    cat_emoji = category.split(" ")[0] if " " in category else "🥩"
-    cat_name = category.split(" ", 1)[-1] if " " in category else category
-
-    send_text(to, t(lang, "products_header", cat=cat_name, start=start+1, end=end, total=total))
+    whatsapp_service.send_text(to, t("en", "catalogue_header", store=store))
 
     for p in page_products:
-        desc = getattr(p, 'desc', getattr(p, 'description', ''))
-        price = float(getattr(p, 'price', getattr(p, 'wholesale_price', 0)))
-        if price <= 0:
-            price = float(getattr(p, 'price', 0)) # fallback
-            
-        img_url = getattr(p, 'image_url', None)
-        send_product_card(to, p.name, desc, price, str(p.id), cat_emoji, img_url)
+        price = float(p.wholesale_price or p.price or 0)
+        box_price = price * 40
+        desc = f"━━━━━━━━━━━━━━━━━━━━\n📦 1 Box = 40 lbs\n💰 ${price:.2f}/lb · Box Price: ${box_price:.2f}\n🏷️ Zabiha Halal Certified\n✅ In Stock"
+        
+        # We use a custom button for Add to Cart
+        whatsapp_service.send_interactive_buttons(
+            to,
+            f"🐐 *{p.name}*\n{desc}",
+            [{"id": f"add_{p.id}", "title": "➕ Add to Cart"}]
+        )
 
     nav_buttons = []
+    if page > 0:
+        nav_buttons.append({"id": f"cat_page_{page-1}", "title": "⬅️ Prev"})
     if end < total:
-        nav_buttons.append({"id": f"next_{category}_{page+1}", "title": t(lang, "btn_next")})
-    nav_buttons.append({"id": "nav_back_cat", "title": t(lang, "btn_back_cat")})
-    if session["cart"]:
-        nav_buttons.append({"id": "menu_cart", "title": f"🛒 Cart ({len(session['cart'])})"})
+        nav_buttons.append({"id": f"cat_page_{page+1}", "title": "➡️ Next Page"})
+    
+    cart_count = len(session["cart"])
+    nav_buttons.append({"id": "menu_cart", "title": f"🛒 Cart ({cart_count})"})
 
-    if nav_buttons:
-        send_buttons(to, "─────────────", nav_buttons[:3])
-
-    session["state"] = "browsing"
-    session["browse_cat"] = category
+    whatsapp_service.send_interactive_buttons(to, "─────────────────────────", nav_buttons[:3])
+    session["state"] = "catalogue_view"
     session["browse_page"] = page
 
+def handle_add_to_cart_start(to: str, session: dict, db: Session, product_id: str):
+    product = db.query(models.Product).filter(models.Product.id == product_id).first()
+    if not product: return
 
-def handle_add_to_cart(to: str, session: dict, db: Session, product_id: str, boxes: float):
+    price = float(product.wholesale_price or product.price or 0)
+    whatsapp_service.send_interactive_buttons(
+        to,
+        t("en", "qty_prompt", name=product.name, box_price=price * 40),
+        [
+            {"id": f"qty_{product_id}_1", "title": "1 Box"},
+            {"id": f"qty_{product_id}_2", "title": "2 Boxes"},
+            {"id": f"qty_{product_id}_3", "title": "3 Boxes"},
+            {"id": f"qty_{product_id}_custom", "title": "✏️ Custom"}
+        ]
+    )
+    session["state"] = "qty_select"
+
+def handle_qty_select(to: str, session: dict, db: Session, product_id: str, qty_str: str):
+    if qty_str == "custom":
+        whatsapp_service.send_text(to, "✏️ Please type the number of boxes you'd like to add:")
+        session["pending_item"] = product_id
+        session["state"] = "qty_custom"
+        return
+    
+    qty = float(qty_str)
+    handle_cart_update(to, session, db, product_id, qty)
+
+def handle_cart_update(to: str, session: dict, db: Session, product_id: str, boxes: float):
     product = db.query(models.Product).filter(models.Product.id == product_id).first()
     if not product: return
 
@@ -410,10 +319,12 @@ def handle_add_to_cart(to: str, session: dict, db: Session, product_id: str, box
             item["qty"] += boxes
             item["weight"] += weight
             item["total"] += total
+            if item["qty"] <= 0:
+                session["cart"].remove(item)
             found = True
             break
     
-    if not found:
+    if not found and boxes > 0:
         session["cart"].append({
             "id": str(product_id),
             "name": product.name,
@@ -423,8 +334,13 @@ def handle_add_to_cart(to: str, session: dict, db: Session, product_id: str, box
             "total": total
         })
 
-    # Send quantity control message
-    cart_item = next(i for i in session["cart"] if i["id"] == str(product_id))
+    # Send quantity control message (Swiggy Style)
+    cart_item = next((i for i in session["cart"] if i["id"] == str(product_id)), None)
+    if not cart_item:
+        whatsapp_service.send_text(to, f"🗑️ {product.name} removed from cart.")
+        handle_catalogue(to, session, db, page=session.get("browse_page", 0))
+        return
+
     body = t("en", "qty_control", 
              name=product.name, 
              qty=cart_item["qty"], 
@@ -437,10 +353,16 @@ def handle_add_to_cart(to: str, session: dict, db: Session, product_id: str, box
         [
             {"id": f"dec_{product_id}", "title": "➖ Remove Box"},
             {"id": f"inc_{product_id}", "title": "➕ Add Box"},
-            {"id": "menu_cart", "title": f"🛒 View Cart ({len(session['cart'])})"}
+            {"id": f"menu_catalog", "title": "🛒 Add More"},
+            {"id": "menu_cart", "title": f"🛒 Cart ({len(session['cart'])})"}
         ]
     )
     session["state"] = "qty_control"
+
+
+def handle_add_to_cart(to: str, session: dict, db: Session, product_id: str, boxes: float):
+    # This now just calls handle_cart_update
+    handle_cart_update(to, session, db, product_id, boxes)
 
 
 def handle_view_cart(to: str, session: dict):
@@ -459,8 +381,6 @@ def handle_view_cart(to: str, session: dict):
     total_weight = 0
     subtotal = 0
     
-    # We'll send individual cards for editing if they click 'Edit Cart', 
-    # but for view cart we show summary.
     for i in cart:
         items_text += f"\n• {i['name']}\n  {i['qty']} boxes · {i['weight']} lbs · ${i['total']:.2f}\n"
         total_weight += i['weight']
@@ -486,36 +406,55 @@ def handle_view_cart(to: str, session: dict):
         body,
         [
             {"id": "cart_checkout", "title": "✅ Checkout"},
-            {"id": "menu_catalog", "title": "➕ Add More"},
+            {"id": "cart_edit", "title": "✏️ Edit Cart"},
             {"id": "cart_clear", "title": "🗑️ Clear Cart"}
         ]
     )
     session["state"] = "cart_view"
 
+def handle_edit_cart(to: str, session: dict):
+    cart = session["cart"]
+    if not cart: return handle_view_cart(to, session)
+
+    whatsapp_service.send_text(to, "✏️ *Edit Cart Items:*")
+    for i in cart:
+        body = f"📦 *{i['name']}*\n{i['qty']} Boxes · {i['weight']} lbs · ${i['total']:.2f}"
+        whatsapp_service.send_interactive_buttons(
+            to,
+            body,
+            [
+                {"id": f"dec_{i['id']}", "title": "➖"},
+                {"id": f"inc_{i['id']}", "title": "➕"},
+                {"id": f"rem_{i['id']}", "title": "❌ Remove"}
+            ]
+        )
+    
+    whatsapp_service.send_interactive_buttons(
+        to,
+        "─────────────────────────",
+        [{"id": "menu_cart", "title": "🔙 Back to Cart Summary"}]
+    )
 
 def handle_checkout_start(to: str, session: dict):
     whatsapp_service.send_text(to, "👤 *Quick Checkout*\n\nPlease enter your *Full Name*:")
     session["state"] = "checkout_name"
 
-
 def handle_checkout_name(to: str, session: dict, name: str):
     session["checkout"]["name"] = name
-    whatsapp_service.send_text(to, f"Thanks *{name}*! Please enter your *Phone Number* for delivery updates:")
+    whatsapp_service.send_text(to, f"Thanks {name}! Please enter your *Phone Number* for delivery updates:")
     session["state"] = "checkout_phone"
-
 
 def handle_checkout_phone(to: str, session: dict, phone: str):
     session["checkout"]["phone"] = phone
     whatsapp_service.send_interactive_buttons(
         to,
-        "How would you like to receive your order?",
+        t("en", "select_delivery_type"),
         [
-            {"id": "del_pickup", "title": "🏪 Local Pickup"},
+            {"id": "del_pickup", "title": "🏪 Store Pickup"},
             {"id": "del_home", "title": "🚚 Home Delivery"}
         ]
     )
     session["state"] = "awaiting_delivery_type"
-
 
 def handle_delivery_type_selected(to: str, session: dict, del_type: str):
     session["checkout"]["delivery_type"] = del_type
@@ -741,14 +680,15 @@ def handle_rating_comment(to: str, session: dict, db: Session, comment: str):
     customer = db.query(models.Customer).filter(models.Customer.phone == to).first()
     
     if order_id and customer:
-        rating = models.Rating(
-            order_id=order_id,
-            customer_id=customer.id,
-            stars=session["rating"]["stars"],
-            comment=comment if comment.lower() != "no" else None
-        )
-        db.add(rating)
-        db.commit()
+        # rating = models.Rating(
+        #     order_id=order_id,
+        #     customer_id=customer.id,
+        #     stars=session["rating"]["stars"],
+        #     comment=comment if comment.lower() != "no" else None
+        # )
+        # db.add(rating)
+        # db.commit()  # rating removed
+        pass
 
     send_text(to, "🙏 Thank you! Your feedback helps us improve *Meat2Restaurant*.")
     
@@ -798,6 +738,7 @@ def handle_pickup_time(to: str, session: dict, time_choice: str):
         session["state"] = "awaiting_custom_pickup_time"
         return
     else:
+        # If it's a list reply, the body is the time string
         session["checkout"]["pickup_time"] = time_choice
 
     handle_payment_selection_start(to, session)
@@ -847,93 +788,111 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             save_session(to, session)
             return
 
+def process_message(to: str, msg_type: str, body: str, button_id: str, db: Session):
+    session = get_session(to)
+    state = session.get("state", "welcome")
+
+    # Global Commands
+    body_upper = body.strip().upper()
+    if any(w in body_upper for w in ["HI", "HELLO", "HEY", "START"]):
+        clear_session(to)
+        handle_welcome(to, get_session(to), db)
+        return
+
+    if body_upper == "CART":
+        handle_view_cart(to, session)
+        save_session(to, session)
+        return
+
+    # Interactive Replies
+    if button_id:
+        bid = button_id
+        
+        if bid.startswith("store_"):
+            handle_store_selected(to, session, db, int(bid.replace("store_", "")))
+            save_session(to, session)
+            return
+
+        if bid.startswith("cat_page_"):
+            handle_catalogue(to, session, db, int(bid.replace("cat_page_", "")))
+            save_session(to, session)
+            return
+
         if bid.startswith("add_"):
+            handle_add_to_cart_start(to, session, db, bid.replace("add_", ""))
+            save_session(to, session)
+            return
+
+        if bid.startswith("qty_"):
             parts = bid.split("_")
             pid = parts[1]
-            boxes = float(parts[2])
-            handle_add_to_cart(to, session, db, pid, boxes)
+            qty_val = parts[2]
+            handle_qty_select(to, session, db, pid, qty_val)
             save_session(to, session)
             return
 
         if bid.startswith("inc_"):
-            pid = bid.replace("inc_", "")
-            handle_add_to_cart(to, session, db, pid, 1)
+            handle_cart_update(to, session, db, bid.replace("inc_", ""), 1)
             save_session(to, session)
             return
-
         if bid.startswith("dec_"):
-            pid = bid.replace("dec_", "")
-            for i, item in enumerate(session["cart"]):
-                if item["id"] == pid:
-                    item["qty"] -= 1
-                    if item["qty"] <= 0:
-                        session["cart"].pop(i)
-                        handle_category_select(to, session, db)
-                    else:
-                        item["weight"] -= 40
-                        item["total"] -= item["price_per_lb"] * 40
-                        handle_add_to_cart(to, session, db, pid, 0)
-                    break
+            handle_cart_update(to, session, db, bid.replace("dec_", ""), -1)
+            save_session(to, session)
+            return
+        if bid.startswith("rem_"):
+            handle_cart_update(to, session, db, bid.replace("rem_", ""), -1000)
             save_session(to, session)
             return
 
+        if bid == "menu_catalog":
+            handle_catalogue(to, session, db, page=session.get("browse_page", 0))
+            save_session(to, session)
+            return
         if bid == "menu_cart":
             handle_view_cart(to, session)
             save_session(to, session)
             return
-
+        if bid == "cart_edit":
+            handle_edit_cart(to, session)
+            save_session(to, session)
+            return
         if bid == "cart_checkout":
             handle_checkout_start(to, session)
             save_session(to, session)
             return
-
         if bid == "cart_clear":
             session["cart"] = []
             whatsapp_service.send_text(to, t("en", "order_cancelled"))
-            handle_welcome(to, session, db)
+            handle_catalogue(to, session, db)
             save_session(to, session)
             return
 
         if bid.startswith("del_"):
-            dtype = "delivery" if bid == "del_home" else "pickup"
-            handle_delivery_type_selected(to, session, dtype)
+            handle_delivery_type_selected(to, session, bid.replace("del_", ""))
             save_session(to, session)
             return
-
         if bid.startswith("time_"):
-            handle_pickup_time(to, session, bid)
+            # If List reply, use the selection title
+            session["checkout"]["pickup_time"] = body
+            handle_payment_selection_start(to, session)
             save_session(to, session)
             return
-
-        if bid == "pay_stripe":
-            handle_generate_payment(to, session)
+        if bid.startswith("pay_"):
+            method = body
+            if bid == "pay_stripe":
+                handle_generate_payment(to, session)
+            else:
+                handle_order_confirmed(to, session, db, method=method)
             save_session(to, session)
             return
-
-        if bid == "pay_cod":
-            handle_pay_later(to, session, "Cash on Delivery", db)
-            save_session(to, session)
-            return
-
-        if bid == "pay_store":
-            handle_pay_later(to, session, "Pay at Store", db)
-            save_session(to, session)
-            return
-
-        if bid == "pay_next":
-            handle_pay_later(to, session, "Pay on Next Delivery", db)
+        
+        if bid == "reorder_last":
+            handle_catalogue(to, session, db)
             save_session(to, session)
             return
 
         if bid == "paid_confirm":
-            handle_order_confirmed(to, session, db)
-            save_session(to, session)
-            return
-
-        if bid == "cancel_order":
-            session["cart"] = []
-            whatsapp_service.send_text(to, t("en", "order_cancelled"))
-            clear_session(to)
+            handle_order_confirmed(to, session, db, method="Card")
             save_session(to, session)
             return
 
@@ -942,30 +901,14 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             save_session(to, session)
             return
 
-        if bid == "paid_confirm":
-            handle_order_confirmed(to, session, db)
-            save_session(to, session)
-            return
-
-        if bid == "cancel_order":
-            session["cart"] = []
-            whatsapp_service.send_text(to, t("en", "order_cancelled"))
-            clear_session(to)
-            save_session(to, session)
-            return
-
-        if bid == "menu_orders":
-            handle_my_orders(to, session, db)
-            save_session(to, session)
-            return
-
-    body_upper = body.strip().upper()
-
-    if any(w in body_upper for w in ["HI", "HELLO", "HEY", "START"]):
-        clear_session(to)
-        new_session = get_session(to)
-        handle_welcome(to, new_session, db)
-        save_session(to, new_session)
+    # Text Input (State-based)
+    if state == "qty_custom":
+        try:
+            qty = float(body.strip())
+            handle_cart_update(to, session, db, session["pending_item"], qty)
+        except:
+            whatsapp_service.send_text(to, "❌ Please enter a valid number of boxes (e.g. 5)")
+        save_session(to, session)
         return
 
     if state == "checkout_name":
@@ -979,22 +922,14 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
         return
 
     if state == "awaiting_delivery_address":
-        handle_delivery_address(to, session, body.strip())
+        session["checkout"]["delivery_address"] = body.strip()
+        handle_delivery_type_selected(to, session, "delivery")
         save_session(to, session)
         return
 
     if state == "awaiting_custom_pickup_time":
-        handle_pickup_time(to, session, body.strip())
-        save_session(to, session)
-        return
-
-    if state == "awaiting_rating_stars":
-        handle_rating_stars(to, session, db, button_id)
-        save_session(to, session)
-        return
-
-    if state == "awaiting_rating_comment":
-        handle_rating_comment(to, session, db, body.strip())
+        session["checkout"]["pickup_time"] = body.strip()
+        handle_payment_selection_start(to, session)
         save_session(to, session)
         return
 
@@ -1002,7 +937,7 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
     if not session.get("store"):
         handle_welcome(to, session, db)
     else:
-        handle_category_select(to, session, db)
+        handle_catalogue(to, session, db)
     save_session(to, session)
 
 
