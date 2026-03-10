@@ -254,25 +254,34 @@ def handle_catalogue(to: str, session: dict, db: Session):
         whatsapp_service.send_text(to, "Sorry, no products available currently.")
         return
 
-    # Category Emojis as "Icons"
+    # Category Emojis / Icons
     EMOJIS = {
         "Goat": "🐐",
         "Mutton": "🐑",
         "Chicken": "🐔",
         "Seafood": "🐟",
         "Beef": "🥩",
+        "Frozen": "❄️",
         "General": "📦"
     }
 
     sections = []
-    # Group products by category
-    cats = {}
+    # Group products by category mapping
+    grouped = {}
     for p in products:
-        c = getattr(p, 'category', 'General')
-        if c not in cats: cats[c] = []
-        cats[c].append(p)
+        cat = "General"
+        name_lower = p.name.lower()
+        if "goat" in name_lower: cat = "Goat"
+        elif "mutton" in name_lower: cat = "Mutton"
+        elif "chicken" in name_lower: cat = "Chicken"
+        elif "fish" in name_lower or "shrimp" in name_lower: cat = "Seafood"
+        elif "frozen" in name_lower: cat = "Frozen"
+        elif "beef" in name_lower: cat = "Beef"
+        
+        if cat not in grouped: grouped[cat] = []
+        grouped[cat].append(p)
 
-    for cat_name, items in cats.items():
+    for cat_name, items in grouped.items():
         emoji = EMOJIS.get(cat_name, EMOJIS["General"])
         rows = []
         for p in items[:10]:
@@ -282,13 +291,14 @@ def handle_catalogue(to: str, session: dict, db: Session):
                 "title": f"{emoji} {p.name[:18]}",
                 "description": f"1 Box (40 lbs) · ${price:.2f}/lb"
             })
-        sections.append({"title": f"{emoji} {cat_name}", "rows": rows})
+        if rows:
+            sections.append({"title": f"{emoji} {cat_name}", "rows": rows})
 
-    whatsapp_service.send_list_message(
+    whatsapp_service.send_list(
         to,
-        header="Meat2Restaurant Catalogue",
-        body=f"🌿 *{store} Store Meats*\nTap any item below to add 1 box to your cart instantly.",
-        button_label="View Products",
+        header="Meat2Restaurant Store",
+        body=t("en", "catalogue_header", store=store),
+        button_label="Browse Products",
         sections=sections[:10]
     )
     session["state"] = "catalogue_view"
@@ -460,7 +470,7 @@ def handle_delivery_type_selected(to: str, session: dict, del_type: str):
         whatsapp_service.send_text(to, "📍 Please type your *delivery address*:\n(e.g. 123 Main St, Dallas, TX 75001)")
         session["state"] = "awaiting_delivery_address"
     else:
-        # Pickup time slots
+        # Step 4: Pickup time slot list
         slots = [
             {"id": "time_asap", "title": "🚀 ASAP (~45 min)"},
             {"id": "time_2pm", "title": "Today 2:00 PM"},
@@ -469,34 +479,34 @@ def handle_delivery_type_selected(to: str, session: dict, del_type: str):
             {"id": "time_morning", "title": "Tomorrow Morning"},
             {"id": "time_custom", "title": "✏️ Custom Time"},
         ]
-        whatsapp_service.send_list_message(
+        whatsapp_service.send_list(
             to,
-            header="⏰ Pickup Time",
+            header="⏰ Select Pickup Time",
             body=t("en", "select_pickup_time", store=store),
-            button_label="Select Time",
+            button_label="Choose Time",
             sections=[{"title": "Available Slots", "rows": slots}]
         )
         session["state"] = "awaiting_pickup_time"
 
 def handle_payment_selection_start(to: str, session: dict):
-    # Generate Order ID
+    # Step 5: Payment Selection
     import random, string
     order_id = "M2R-" + "".join(random.choices(string.digits, k=6))
     session["last_order_id"] = order_id
     
-    whatsapp_service.send_list_message(
+    whatsapp_service.send_list(
         to,
-        header="💳 Payment",
+        header="💳 Payment Method",
         body=t("en", "payment_selection"),
         button_label="Choose Payment",
         sections=[{
             "title": "Payment Options",
             "rows": [
-                {"id": "pay_cod", "title": "💵 Cash on Delivery"},
-                {"id": "pay_credit", "title": "💳 Credit Card"},
-                {"id": "pay_debit", "title": "💳 Debit Card"},
-                {"id": "pay_store", "title": "🏪 Pay at Store"},
-                {"id": "pay_next", "title": "📦 Pay on Next Delivery"}
+                {"id": "pay_cod", "title": "💵 Cash on Delivery", "description": "Pay when you receive"},
+                {"id": "pay_credit", "title": "💳 Credit Card", "description": "Pay securely with Card"},
+                {"id": "pay_debit", "title": "💳 Debit Card", "description": "Pay with Debit Card"},
+                {"id": "pay_store", "title": "🏪 Pay at Store", "description": "Pay at pickup point"},
+                {"id": "pay_next", "title": "📦 Next Delivery", "description": "Bill on next order"}
             ]
         }]
     )
