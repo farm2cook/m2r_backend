@@ -16,3 +16,11 @@ from app.models.whatsapp import WhatsAppSession  # noqa
 from app.features.inventory.models.supplier import Supplier  # noqa
 from app.features.inventory.models.purchase_order import PurchaseOrder, PurchaseOrderItem  # noqa
 from app.features.catalog.models.storefront import ServiceLocation, BirthdayClubEntry, NewsletterSubscription  # noqa
+from app.features.stores.models.store import (  # noqa
+    Store, StoreTiming, StoreSpecialHours, StoreService,
+    StoreDeliveryZone, StoreWhatsappConfig, StoreMedia, StoreStaff, StoreAuditLog
+)
+from app.models.admin_models import (  # noqa
+    AdminRole, AdminRolePermission, AdminActivityLog,
+    AdminLoginHistory, AdminRefreshToken
+)

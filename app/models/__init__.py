@@ -29,3 +29,11 @@ from app.features.orders.models.sales_extras import Shipment, GiftCard
 from .test_history import TestRun, TestResult
 from app.features.orders.models.recurring_order import RecurringOrder, RecurringOrderItem
 from app.features.orders.models.order_issue import OrderIssue
+from app.features.stores.models.store import (
+    Store, StoreTiming, StoreSpecialHours, StoreService,
+    StoreDeliveryZone, StoreWhatsappConfig, StoreMedia, StoreStaff, StoreAuditLog
+)
+from .admin_models import (
+    AdminRole, AdminRolePermission, AdminActivityLog,
+    AdminLoginHistory, AdminRefreshToken
+)

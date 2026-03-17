@@ -72,3 +72,16 @@ api_router.include_router(test_history.router, prefix="/test-history", tags=["te
 api_router.include_router(vault.router, prefix="/vault", tags=["vault"])
 api_router.include_router(notifications.router, prefix="/notifications", tags=["notifications"])
 api_router.include_router(menus.router, prefix="/menus", tags=["menus"])
+
+# Store Locations Feature
+from app.features.stores.api.stores import router as stores_router
+api_router.include_router(stores_router, prefix="/stores", tags=["stores"])
+
+# Admin Users Master
+from app.api.endpoints import admin_users, admin_roles, admin_activity, admin_login_history, stripe_payments
+api_router.include_router(stripe_payments.router, prefix="/stripe", tags=["stripe"])
+api_router.include_router(admin_users.router, prefix="/admin-users", tags=["admin-users"])
+api_router.include_router(admin_roles.router, prefix="/admin-roles", tags=["admin-roles"])
+api_router.include_router(admin_activity.router, prefix="/admin-activity-logs", tags=["admin-activity-logs"])
+api_router.include_router(admin_login_history.router, prefix="/admin-login-history", tags=["admin-login-history"])
+

@@ -13,6 +13,8 @@ from app.api import deps
 from app.core.config import settings
 from app import models
 from app.services.whatsapp import whatsapp_service
+from app.features.stores.models.store import Store
+from app.features.catalog.models.catalog import Category
 from app.services.pdf_generator import pdf_generator
 from app.services.scheduler import notification_scheduler
 import logging
@@ -134,19 +136,50 @@ def t(key, **kwargs):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# STORES & CATALOG CONFIG
+# STORES & CATALOG — FETCHED FROM DATABASE
 # ═══════════════════════════════════════════════════════════════════════════════
-STORES = ["Dallas, TX", "Austin, TX"]
 
-# Top-level catalog definitions with icons
-CATALOG_DEFS = [
-    {"id": "chicken",  "name": "Chicken",  "emoji": "🐔", "keywords": ["chicken"]},
-    {"id": "goat",     "name": "Goat",     "emoji": "🐐", "keywords": ["goat"]},
-    {"id": "beef",     "name": "Beef",     "emoji": "🥩", "keywords": ["beef"]},
-    {"id": "mutton",   "name": "Mutton",   "emoji": "🐑", "keywords": ["mutton"]},
-    {"id": "seafood",  "name": "Seafood",  "emoji": "🐟", "keywords": ["fish", "shrimp", "seafood", "crab", "lobster"]},
-    {"id": "frozen",   "name": "Frozen",   "emoji": "❄️", "keywords": ["frozen"]},
-]
+# Emoji mapping for category names
+_CATEGORY_EMOJIS = {
+    "chicken": "🐔", "goat": "🐐", "beef": "🥩", "mutton": "🐑",
+    "seafood": "🐟", "frozen": "❄️", "whole boxes": "📦", "lamb": "🐑",
+}
+
+def _emoji_for(name: str) -> str:
+    n = name.lower()
+    for kw, em in _CATEGORY_EMOJIS.items():
+        if kw in n:
+            return em
+    return "🥩"
+
+def get_stores_from_db(db: Session) -> list:
+    """Fetch active stores from the Store Location Master."""
+    stores = db.query(Store).filter(Store.status == "active").order_by(Store.display_order).all()
+    if not stores:
+        return [{"id": 0, "name": "Dallas, TX", "label": "Dallas"}]
+    return [{"id": s.id, "name": f"{s.city or s.name}, {s.state or ''}".strip(", "), "label": s.name} for s in stores]
+
+def get_catalog_defs_from_db(db: Session) -> list:
+    """Fetch top-level categories (no parent) from DB as catalog definitions."""
+    cats = db.query(Category).filter(Category.parent_id == None, Category.is_active == True).all()
+    if not cats:
+        return [{"id": "chicken", "name": "Chicken", "emoji": "🐔", "keywords": ["chicken"], "db_id": None}]
+    result = []
+    for c in cats:
+        name_lower = c.name.lower()
+        keywords = [name_lower]
+        result.append({
+            "id": name_lower.replace(" ", "_"),
+            "name": c.name,
+            "emoji": _emoji_for(c.name),
+            "keywords": keywords,
+            "db_id": c.id,
+        })
+    return result
+
+# Fallback static values (only used if DB is empty)
+STORES = ["Dallas, TX", "Austin, TX"]
+CATALOG_DEFS = []
 
 WEIGHT_PER_BOX = 40  # lbs
 TAX_RATE = 0.0825
@@ -357,28 +390,27 @@ def handle_welcome(to: str, session: dict, db: Session):
         if order_count >= 3:
             handle_reorder_suggestion(to, session, db, customer)
         else:
-            handle_show_catalogs(to, session)
+            handle_show_catalogs(to, session, db)
 
         session["state"] = "returning_welcome"
         return
 
-    # First-time user — Welcome + Store Selection
+    # First-time user — Welcome + Store Selection (dynamic from DB)
     send_text(to, t("welcome"))
-    send_buttons(
-        to,
-        t("store_select"),
-        [
-            {"id": "store_0", "title": "📍 Dallas"},
-            {"id": "store_1", "title": "📍 Austin"},
-        ],
-        footer="Meat2Restaurant — Fresh Halal Meats"
-    )
+    db_stores = get_stores_from_db(db)
+    buttons = [{"id": f"store_{i}", "title": f"📍 {s['label'][:17]}"} for i, s in enumerate(db_stores[:3])]
+    if not buttons:
+        buttons = [{"id": "store_0", "title": "📍 Dallas"}]
+    send_buttons(to, t("store_select"), buttons, footer="Meat2Restaurant — Fresh Halal Meats")
+    session["_db_stores"] = db_stores  # stash for selection handler
     session["state"] = "store_select"
 
 
 def handle_store_selected(to: str, session: dict, db: Session, store_index: int):
     """Store selected — save preference and show catalogs."""
-    store = STORES[store_index] if store_index < len(STORES) else STORES[0]
+    db_stores = session.get("_db_stores") or get_stores_from_db(db)
+    store_info = db_stores[store_index] if store_index < len(db_stores) else db_stores[0]
+    store = store_info["name"]
     session["store"] = store
 
     # Save preferred_location for future auto-detection
@@ -388,7 +420,7 @@ def handle_store_selected(to: str, session: dict, db: Session, store_index: int)
         db.commit()
 
     send_text(to, f"✅ Store set to *{store}*!")
-    handle_show_catalogs(to, session)
+    handle_show_catalogs(to, session, db)
 
 
 # ──────────────── STEP 4: REORDER SUGGESTIONS ────────────────
@@ -465,13 +497,19 @@ def handle_reorder_suggestion(to: str, session: dict, db: Session, customer):
 
 # ──────────────── STEP 5: CATALOG BROWSING (Level 1) ────────────────
 
-def handle_show_catalogs(to: str, session: dict):
-    """Show top-level catalog categories (Chicken, Goat, Beef, etc.)."""
-    store = session.get("store", STORES[0])
+def handle_show_catalogs(to: str, session: dict, db: Session = None):
+    """Show top-level catalog categories from DB."""
+    store = session.get("store", "Store")
+
+    # Fetch catalogs from DB (or use cached)
+    catalog_defs = get_catalog_defs_from_db(db) if db else CATALOG_DEFS
+    if not catalog_defs:
+        catalog_defs = [{"id": "all", "name": "All Products", "emoji": "🥩", "keywords": [], "db_id": None}]
+    session["_catalog_defs"] = catalog_defs  # cache for later lookups
 
     # Build list rows for catalogs
     rows = []
-    for cat in CATALOG_DEFS:
+    for cat in catalog_defs:
         rows.append({
             "id": f"catalog_{cat['id']}",
             "title": f"{cat['emoji']} {cat['name']}",
