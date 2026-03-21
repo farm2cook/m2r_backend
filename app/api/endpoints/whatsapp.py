@@ -17,6 +17,7 @@ from app.features.stores.models.store import Store
 from app.features.catalog.models.catalog import Category
 from app.services.pdf_generator import pdf_generator
 from app.services.scheduler import notification_scheduler
+from app.core import stripe_utils
 import logging
 
 logger = logging.getLogger(__name__)
@@ -992,65 +993,140 @@ def _create_db_order(to: str, session: dict, db: Session, payment_method: str) -
 
 def handle_order_confirmed(to: str, session: dict, db: Session, payment_method: str):
     """Finalize order: create in DB, send confirmation, PDF, thank you."""
-    cart = session["cart"]
-    checkout = session["checkout"]
-    store = session.get("store", STORES[0])
-
-    # Generate order ID
-    order_id_str = "M2R-" + "".join(random.choices(string.digits, k=6))
-
-    # Create in DB
     try:
         real_id = _create_db_order(to, session, db, payment_method)
         order_id_str = f"M2R-{real_id}"
+        
+        # If it's a "paid" method (like Credit Card should be after webhook), 
+        # but here we handle the immediate ones (COD, etc.)
+        finalize_and_notify_order(to, session, db, real_id, payment_method)
+        
     except Exception as e:
         logger.error(f"[WA DB ERROR] {e}")
+        send_text(to, t("error_generic"))
 
-    session["last_order_id"] = order_id_str
 
-    # Recalculate totals
-    totals = _calc_cart_totals(cart)
+def handle_stripe_payment(to: str, session: dict, db: Session):
+    """Create pending order and send Stripe Checkout link."""
+    cart = session.get("cart", [])
+    if not cart:
+        send_text(to, "🛒 Your cart is empty.")
+        return
+
+    try:
+        # 1. Create order in DB with pending status
+        real_id = _create_db_order(to, session, db, "Credit Card")
+        order = db.query(models.Order).filter(models.Order.id == real_id).first()
+        order.payment_status = "pending"
+        db.add(order)
+        db.commit()
+
+        # 2. Generate Stripe Checkout Session
+        totals = _calc_cart_totals(cart)
+        amount_cents = int(totals["total"] * 100)
+        
+        # Use a placeholder or real base URL if available in settings
+        base_url = getattr(settings, "BASE_URL", "https://meat2restaurant.com")
+        
+        metadata = {
+            "order_id": str(real_id),
+            "customer_phone": to,
+            "source": "whatsapp"
+        }
+        
+        stripe_session = stripe_utils.create_checkout_session(
+            amount=amount_cents,
+            currency="usd",
+            metadata=metadata,
+            success_url=f"{base_url}/payment-success?order_id={real_id}",
+            cancel_url=f"{base_url}/payment-cancelled?order_id={real_id}"
+        )
+
+        # 3. Send link to user
+        msg = (
+            f"💳 *Complete Your Payment*\n"
+            f"━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+            f"Order: *M2R-{real_id}*\n"
+            f"Total: *${totals['total']:.2f}*\n\n"
+            f"Please tap the link below to pay securely via Stripe:\n\n"
+            f"{stripe_session.url}\n\n"
+            f"⏰ This link will expire soon."
+        )
+        send_text(to, msg)
+        
+        # 4. Do NOT clear session yet, wait for webhook
+        # Or clear but keep enough to not break state? 
+        # Actually, we should probably clear session so they don't buy twice,
+        # but the webhook will handle the rest.
+        remembered_store = session["store"]
+        clear_session(to)
+        new_session = get_session(to)
+        new_session["store"] = remembered_store
+        save_session(to, new_session)
+
+    except Exception as e:
+        logger.error(f"[STRIPE WA ERROR] {e}")
+        send_text(to, "⚠️ Failed to generate payment link. Please try again or choose another method.")
+
+
+def finalize_and_notify_order(to: str, session: dict, db: Session, order_id: int, payment_method: str):
+    """Shared logic to send invoice and final confirmation after payment/COD."""
+    order = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not order:
+        logger.error(f"Order {order_id} not found for finalization")
+        return
+
+    order_id_str = f"M2R-{order_id}"
+    store = order.notes.split("|")[0].replace("Store: ", "").strip() if order.notes else "Store"
+    
+    # We might need to rebuild totals if session is gone (e.g. from webhook)
+    customer_name = order.customer.name if order.customer else "Customer"
+    total_amount = float(order.total_amount)
 
     # 1. Send confirmation message
     send_text(to, t("order_confirmed",
         order_id=order_id_str,
         store=store,
-        pickup_date=checkout.get("pickup_date", "TBD"),
-        name=checkout.get("name", "Customer"),
+        pickup_date=order.pickup_time.strftime("%B %d, %Y") if order.pickup_time else "TBD",
+        name=customer_name,
         payment=payment_method,
-        total=totals["total"],
+        total=total_amount,
     ))
 
     # 2. Send items summary
     items_lines = []
-    for i in cart:
-        emoji = _get_product_emoji(i["name"])
-        items_lines.append(f"{emoji} {i['name']} — {int(i['qty'])} box(es) — ${i['total']:.2f}")
+    for item in order.items:
+        emoji = _get_product_emoji(item.product.name)
+        items_lines.append(f"{emoji} {item.product.name} — {int(item.quantity)} box(es) — ${item.total_price:.2f}")
     send_text(to, "📋 *Order Items:*\n" + "\n".join(items_lines))
 
     # 3. Generate & send PDF invoice
     try:
+        # Re-calc subtotal and tax for PDF
+        tax_rate = 0.0825
+        subtotal = total_amount / (1 + tax_rate)
+        tax = total_amount - subtotal
+
         pdf_path = pdf_generator.generate_invoice({
             "order_id": order_id_str,
             "date": datetime.now().strftime("%Y-%m-%d"),
-            "customer_name": checkout.get("name", "Customer"),
+            "customer_name": customer_name,
             "customer_phone": to,
             "store": store,
             "items": [
                 {
-                    "name": i["name"],
-                    "qty": f"{int(i['qty'])} box(es) ({int(i['weight'])} lbs)",
-                    "price": f"${i['total']:.2f}",
+                    "name": item.product.name,
+                    "qty": f"{int(item.quantity)} box(es)",
+                    "price": f"${item.total_price:.2f}",
                 }
-                for i in cart
+                for item in order.items
             ],
-            "subtotal": f"${totals['subtotal']:.2f}",
-            "tax": f"${totals['tax']:.2f}",
-            "total": f"${totals['total']:.2f}",
+            "subtotal": f"${subtotal:.2f}",
+            "tax": f"${tax:.2f}",
+            "total": f"${total_amount:.2f}",
             "payment_method": payment_method,
         })
 
-        # Upload and send PDF via WhatsApp
         media_id = whatsapp_service.upload_media(pdf_path)
         if media_id:
             whatsapp_service.send_document(to, media_id, f"Invoice_{order_id_str}.pdf")
@@ -1059,13 +1135,6 @@ def handle_order_confirmed(to: str, session: dict, db: Session, payment_method: 
 
     # 4. Thank you message
     send_text(to, t("thank_you"))
-
-    # 5. Reset session but remember store
-    remembered_store = session["store"]
-    clear_session(to)
-    new_session = get_session(to)
-    new_session["store"] = remembered_store
-    save_session(to, new_session)
 
 
 # ──────────────── MY ORDERS ────────────────
@@ -1254,7 +1323,10 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
                 "pay_next": "Pay on Next Delivery",
             }
             method = methods.get(bid, "Other")
-            handle_order_confirmed(to, session, db, method)
+            if bid == "pay_credit":
+                handle_stripe_payment(to, session, db)
+            else:
+                handle_order_confirmed(to, session, db, method)
             save_session(to, session)
             return
 

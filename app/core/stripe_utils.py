@@ -33,3 +33,30 @@ def verify_webhook_signature(payload: str, sig_header: str):
         return event
     except Exception as e:
         raise e
+
+def create_checkout_session(amount: int, currency: str, metadata: dict, success_url: str, cancel_url: str):
+    """
+    Create a Stripe Checkout Session.
+    'amount' should be in cents.
+    """
+    try:
+        session = stripe.checkout.Session.create(
+            payment_method_types=['card'],
+            line_items=[{
+                'price_data': {
+                    'currency': currency,
+                    'product_data': {
+                        'name': 'Meat2Restaurant Order Payment',
+                    },
+                    'unit_amount': amount,
+                },
+                'quantity': 1,
+            }],
+            mode='payment',
+            metadata=metadata or {},
+            success_url=success_url,
+            cancel_url=cancel_url,
+        )
+        return session
+    except Exception as e:
+        raise e

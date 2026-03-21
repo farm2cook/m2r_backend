@@ -98,8 +98,58 @@ async def stripe_webhook(
         payment_intent = event['data']['object']
         # Handle failure (log, notify user, etc.)
         print(f"Payment failed for Intent: {payment_intent['id']}")
+    elif event['type'] == 'checkout.session.completed':
+        session_obj = event['data']['object']
+        await handle_checkout_session_completed(session_obj)
 
     return {"status": "success"}
+
+async def handle_checkout_session_completed(session_obj):
+    """
+    Handle successful Stripe Checkout session.
+    """
+    from app.db.session import SessionLocal
+    from app.api.endpoints.whatsapp import finalize_and_notify_order
+    
+    db = SessionLocal()
+    try:
+        metadata = session_obj.get('metadata', {})
+        order_id = metadata.get('order_id')
+        customer_phone = metadata.get('customer_phone')
+        
+        if not order_id:
+            logger.error("No order_id in checkout session metadata")
+            return
+
+        order = db.query(models.Order).filter(models.Order.id == int(order_id)).first()
+        if order:
+            order.payment_status = "paid"
+            db.add(order)
+            
+            # Create payment record
+            payment = models.Payment(
+                customer_id=order.customer_id,
+                amount=session_obj['amount_total'] / 100.0,
+                payment_method="STRIPE_CHECKOUT",
+                reference_id=session_obj['id'],
+                status="confirmed",
+                notes=f"Stripe Checkout Succeeded. Session: {session_obj['id']}"
+            )
+            db.add(payment)
+            db.commit()
+            
+            # Notify user via WhatsApp
+            if customer_phone:
+                # We pass an empty session dict because finalize_and_notify_order 
+                # now pulls what it needs from the DB order object.
+                finalize_and_notify_order(customer_phone, {}, db, order.id, "Credit Card (Stripe)")
+                
+    except Exception as e:
+        db.rollback()
+        import logging
+        logging.getLogger(__name__).error(f"Error handling checkout success: {e}")
+    finally:
+        db.close()
 
 async def handle_payment_success(payment_intent):
     """
