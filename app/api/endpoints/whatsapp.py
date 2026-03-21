@@ -7,7 +7,7 @@ import traceback
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import PlainTextResponse
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from app.api import deps
 from app.core.config import settings
@@ -169,11 +169,19 @@ def get_catalog_defs_from_db(db: Session) -> list:
     for c in cats:
         name_lower = c.name.lower()
         keywords = [name_lower]
+        
+        # Expand keywords for common items
+        if "chicken" in name_lower: keywords.extend(["bird", "poultry"])
+        if "mutton" in name_lower or "goat" in name_lower or "lamb" in name_lower:
+            keywords.extend(["mutton", "goat", "lamb", "sheep"])
+        if "seafood" in name_lower or "fish" in name_lower:
+            keywords.extend(["fish", "shrimp", "seafood", "prawn"])
+            
         result.append({
             "id": name_lower.replace(" ", "_"),
             "name": c.name,
             "emoji": _emoji_for(c.name),
-            "keywords": keywords,
+            "keywords": list(set(keywords)),
             "db_id": c.id,
         })
     
@@ -338,12 +346,13 @@ def _get_catalog_for_product(name: str) -> str:
 
 
 def _get_catalog_def(catalog_id: str, catalog_defs: list = None) -> dict:
-    """Get catalog definition by id."""
+    """Get catalog definition by id, prioritizing provided list or global."""
     source = catalog_defs if catalog_defs is not None else CATALOG_DEFS
     for c in source:
         if c["id"] == catalog_id:
             return c
-    return {"id": catalog_id, "name": catalog_id.title(), "emoji": "📦", "keywords": [catalog_id.lower().replace("_", " ")], "db_id": None}
+    # Fallback if not found in source
+    return {"id": catalog_id, "name": catalog_id.replace("_", " ").title(), "emoji": "📦", "keywords": [catalog_id.lower().replace("_", " ")], "db_id": None}
 
 
 def _calc_cart_totals(cart: list) -> dict:
@@ -592,7 +601,7 @@ def handle_catalog_selected(to: str, session: dict, db: Session, catalog_id: str
         )
         session["state"] = "catalog_selected"
     else:
-        # No sub-categories — go directly to product listing for this catalog
+        # No sub-categories (or we should check products) — go to product listing
         handle_catalog_products(to, session, db, catalog_id)
 
 
@@ -639,7 +648,7 @@ def handle_category_products(to: str, session: dict, db: Session, category_id: i
 
 
 def handle_catalog_products(to: str, session: dict, db: Session, catalog_id: str):
-    """Show products matching a catalog keyword (fallback when no sub-categories)."""
+    """Show products matching a catalog keyword or category ID (with sub-category fallback)."""
     catalog_defs = session.get("_catalog_defs") or get_catalog_defs_from_db(db)
     cat_def = _get_catalog_def(catalog_id, catalog_defs)
     session["browse_catalog"] = catalog_id
@@ -647,33 +656,39 @@ def handle_catalog_products(to: str, session: dict, db: Session, catalog_id: str
     products = []
     db_id = cat_def.get("db_id")
 
-    # 1. Try by DB ID first (fetch products directly in this category)
+    # 1. Try by DB ID first (fetch products in this category AND all its sub-categories)
     if db_id:
+        # Get all sub-category IDs
+        sub_cat_ids = [db_id]
+        children = db.query(Category.id).filter(Category.parent_id == db_id, Category.is_active == True).all()
+        sub_cat_ids.extend([c[0] for c in children])
+        
         products = (
             db.query(models.Product)
-            .filter(models.Product.category_id == db_id, models.Product.is_active == True)
+            .filter(models.Product.category_id.in_(sub_cat_ids), models.Product.is_active == True)
             .all()
         )
 
     # 2. Fallback to keyword search in product names
     if not products:
         keywords = list(cat_def.get("keywords", []))
-        # Add common synonyms if not present
-        kw_lower = [k.lower() for k in keywords]
-        if "mutton" in kw_lower and "goat" not in kw_lower: keywords.append("goat")
-        if "mutton" in kw_lower and "lamb" not in kw_lower: keywords.append("lamb")
-        if "chicken" in kw_lower and "bird" not in kw_lower: keywords.append("bird")
-        
-        # Also add the name itself
+        # Ensure name itself is included
         keywords.append(cat_def["name"].lower())
-
-        for kw in set(keywords):
-            found = (
-                db.query(models.Product)
-                .filter(models.Product.name.ilike(f"%{kw}%"), models.Product.is_active == True)
-                .all()
-            )
-            products.extend(found)
+        
+        # Add synonyms if not already there (redundant if get_catalog_defs_from_db did its job, but safe)
+        kw_set = set(k.lower() for k in keywords)
+        if any(k in kw_set for k in ["mutton", "goat", "lamb"]):
+            kw_set.update(["mutton", "goat", "lamb", "sheep"])
+        if any(k in kw_set for k in ["chicken", "bird"]):
+            kw_set.update(["chicken", "bird", "poultry"])
+        
+        # Search products by keywords
+        conditions = [models.Product.name.ilike(f"%{kw}%") for kw in kw_set]
+        products = (
+            db.query(models.Product)
+            .filter(or_(*conditions), models.Product.is_active == True)
+            .all()
+        )
 
     # De-duplicate
     seen_ids = set()
