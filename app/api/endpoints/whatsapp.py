@@ -176,6 +176,11 @@ def get_catalog_defs_from_db(db: Session) -> list:
             "keywords": keywords,
             "db_id": c.id,
         })
+    
+    # Update global if possible (best effort for simple workers)
+    global CATALOG_DEFS
+    CATALOG_DEFS = result
+    
     return result
 
 # Fallback static values (only used if DB is empty)
@@ -332,12 +337,13 @@ def _get_catalog_for_product(name: str) -> str:
     return "general"
 
 
-def _get_catalog_def(catalog_id: str) -> dict:
+def _get_catalog_def(catalog_id: str, catalog_defs: list = None) -> dict:
     """Get catalog definition by id."""
-    for c in CATALOG_DEFS:
+    source = catalog_defs if catalog_defs is not None else CATALOG_DEFS
+    for c in source:
         if c["id"] == catalog_id:
             return c
-    return {"id": catalog_id, "name": catalog_id.title(), "emoji": "📦", "keywords": []}
+    return {"id": catalog_id, "name": catalog_id.title(), "emoji": "📦", "keywords": [catalog_id.lower().replace("_", " ")], "db_id": None}
 
 
 def _calc_cart_totals(cart: list) -> dict:
@@ -455,7 +461,7 @@ def handle_reorder_suggestion(to: str, session: dict, db: Session, customer):
         )
 
         if not top_items_query:
-            handle_show_catalogs(to, session)
+            handle_show_catalogs(to, session, db)
             return
 
         # Build reorder cart items
@@ -493,7 +499,7 @@ def handle_reorder_suggestion(to: str, session: dict, db: Session, customer):
 
     except Exception as e:
         logger.error(f"[Reorder] {e}")
-        handle_show_catalogs(to, session)
+        handle_show_catalogs(to, session, db)
 
 
 # ──────────────── STEP 5: CATALOG BROWSING (Level 1) ────────────────
@@ -532,30 +538,36 @@ def handle_show_catalogs(to: str, session: dict, db: Session = None):
 
 def handle_catalog_selected(to: str, session: dict, db: Session, catalog_id: str):
     """User selected a catalog (e.g. Chicken) — show sub-categories."""
-    cat_def = _get_catalog_def(catalog_id)
+    catalog_defs = session.get("_catalog_defs") or get_catalog_defs_from_db(db)
+    cat_def = _get_catalog_def(catalog_id, catalog_defs)
     session["browse_catalog"] = catalog_id
 
     # Try to find sub-categories from DB Category table
-    # Look for categories whose name contains the catalog keyword
     sub_categories = []
-    keywords = cat_def["keywords"]
-
-    # Find parent category matching the catalog
+    
+    # 1. Try by DB ID first (most reliable)
+    db_id = cat_def.get("db_id")
     parent_cat = None
-    for kw in keywords:
-        parent_cat = (
-            db.query(models.Category)
-            .filter(models.Category.name.ilike(f"%{kw}%"), models.Category.is_active == True)
-            .first()
-        )
-        if parent_cat:
-            break
+    if db_id:
+        parent_cat = db.query(Category).filter(Category.id == db_id).first()
+    
+    # 2. Fallback to keyword search
+    if not parent_cat:
+        keywords = cat_def.get("keywords", [])
+        for kw in keywords:
+            parent_cat = (
+                db.query(Category)
+                .filter(Category.name.ilike(f"%{kw}%"), Category.parent_id == None, Category.is_active == True)
+                .first()
+            )
+            if parent_cat:
+                break
 
     if parent_cat:
         # Get child categories
         children = (
-            db.query(models.Category)
-            .filter(models.Category.parent_id == parent_cat.id, models.Category.is_active == True)
+            db.query(Category)
+            .filter(Category.parent_id == parent_cat.id, Category.is_active == True)
             .all()
         )
         if children:
@@ -589,7 +601,7 @@ def handle_catalog_selected(to: str, session: dict, db: Session, catalog_id: str
 def handle_category_products(to: str, session: dict, db: Session, category_id: int):
     """Show products under a specific DB sub-category."""
     session["browse_category_id"] = category_id
-    category = db.query(models.Category).filter(models.Category.id == category_id).first()
+    category = db.query(Category).filter(Category.id == category_id).first()
     cat_name = category.name if category else "Products"
     catalog_id = session.get("browse_catalog", "general")
     cat_def = _get_catalog_def(catalog_id)
@@ -602,7 +614,7 @@ def handle_category_products(to: str, session: dict, db: Session, category_id: i
 
     if not products:
         send_text(to, t("no_products"))
-        handle_show_catalogs(to, session)
+        handle_show_catalogs(to, session, db)
         return
 
     rows = []
@@ -628,18 +640,40 @@ def handle_category_products(to: str, session: dict, db: Session, category_id: i
 
 def handle_catalog_products(to: str, session: dict, db: Session, catalog_id: str):
     """Show products matching a catalog keyword (fallback when no sub-categories)."""
-    cat_def = _get_catalog_def(catalog_id)
+    catalog_defs = session.get("_catalog_defs") or get_catalog_defs_from_db(db)
+    cat_def = _get_catalog_def(catalog_id, catalog_defs)
     session["browse_catalog"] = catalog_id
-
-    # Query products matching catalog keywords
+    
     products = []
-    for kw in cat_def["keywords"]:
-        found = (
+    db_id = cat_def.get("db_id")
+
+    # 1. Try by DB ID first (fetch products directly in this category)
+    if db_id:
+        products = (
             db.query(models.Product)
-            .filter(models.Product.name.ilike(f"%{kw}%"), models.Product.is_active == True)
+            .filter(models.Product.category_id == db_id, models.Product.is_active == True)
             .all()
         )
-        products.extend(found)
+
+    # 2. Fallback to keyword search in product names
+    if not products:
+        keywords = list(cat_def.get("keywords", []))
+        # Add common synonyms if not present
+        kw_lower = [k.lower() for k in keywords]
+        if "mutton" in kw_lower and "goat" not in kw_lower: keywords.append("goat")
+        if "mutton" in kw_lower and "lamb" not in kw_lower: keywords.append("lamb")
+        if "chicken" in kw_lower and "bird" not in kw_lower: keywords.append("bird")
+        
+        # Also add the name itself
+        keywords.append(cat_def["name"].lower())
+
+        for kw in set(keywords):
+            found = (
+                db.query(models.Product)
+                .filter(models.Product.name.ilike(f"%{kw}%"), models.Product.is_active == True)
+                .all()
+            )
+            products.extend(found)
 
     # De-duplicate
     seen_ids = set()
@@ -652,7 +686,7 @@ def handle_catalog_products(to: str, session: dict, db: Session, catalog_id: str
 
     if not products:
         send_text(to, t("no_products"))
-        handle_show_catalogs(to, session)
+        handle_show_catalogs(to, session, db)
         return
 
     rows = []
@@ -768,7 +802,7 @@ def handle_qty_change(to: str, session: dict, db: Session, product_id: str, delt
         if session["cart"]:
             handle_view_cart(to, session)
         else:
-            handle_show_catalogs(to, session)
+            handle_show_catalogs(to, session, db)
         return
 
     item["weight"] = item["qty"] * WEIGHT_PER_BOX
@@ -1157,13 +1191,13 @@ def handle_my_orders(to: str, session: dict, db: Session):
                     status_emoji = {"confirmed": "✅", "pending": "⏳", "packed": "📦", "delivered": "🚚", "cancelled": "❌"}.get(o.status, "📋")
                     lines.append(f"{status_emoji} Order #{o.id} — {o.status.title()} — ${o.total_amount:.2f}")
                 send_text(to, "\n".join(lines))
-                handle_show_catalogs(to, session)
+                handle_show_catalogs(to, session, db)
                 return
     except Exception as e:
         logger.error(f"[Orders] {e}")
 
     send_text(to, "📦 No recent orders found.\n\nStart shopping to place your first order!")
-    handle_show_catalogs(to, session)
+    handle_show_catalogs(to, session, db)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1262,7 +1296,7 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
                 if catalog_id:
                     handle_catalog_products(to, session, db, catalog_id)
                 else:
-                    handle_show_catalogs(to, session)
+                    handle_show_catalogs(to, session, db)
             save_session(to, session)
             return
 
@@ -1271,19 +1305,19 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             if catalog_id:
                 handle_catalog_selected(to, session, db, catalog_id)
             else:
-                handle_show_catalogs(to, session)
+                handle_show_catalogs(to, session, db)
             save_session(to, session)
             return
 
         if bid in ("addmore_diff_catalog", "menu_catalog"):
-            handle_show_catalogs(to, session)
+            handle_show_catalogs(to, session, db)
             save_session(to, session)
             return
 
         # Cart actions
         if bid == "menu_cart" or bid == "cart_add_more":
             if bid == "cart_add_more":
-                handle_show_catalogs(to, session)
+                handle_show_catalogs(to, session, db)
             else:
                 handle_view_cart(to, session)
             save_session(to, session)
@@ -1302,7 +1336,7 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
         if bid == "cart_clear":
             session["cart"] = []
             send_text(to, t("order_cancelled"))
-            handle_show_catalogs(to, session)
+            handle_show_catalogs(to, session, db)
             save_session(to, session)
             return
 
@@ -1351,7 +1385,7 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
                     handle_add_to_cart(to, session, db, pid, qty)
                 else:
                     send_text(to, "❌ No product selected. Please browse products first.")
-                    handle_show_catalogs(to, session)
+                    handle_show_catalogs(to, session, db)
             else:
                 send_text(to, "❌ Please enter a number greater than 0.")
         except ValueError:
@@ -1363,7 +1397,7 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
     if not session.get("store"):
         handle_welcome(to, session, db)
     else:
-        handle_show_catalogs(to, session)
+        handle_show_catalogs(to, session, db)
     save_session(to, session)
 
 
