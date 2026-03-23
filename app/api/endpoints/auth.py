@@ -147,6 +147,11 @@ def register(
     if db.query(models.Customer).filter(models.Customer.email == user_in.email).first():
         raise HTTPException(status_code=400, detail="Account already registered with this email.")
 
+    c_type = getattr(user_in, 'customer_type', None)
+    c_type_val = c_type.value if hasattr(c_type, 'value') else (c_type or "direct")
+    billing_cycle = getattr(user_in, 'billing_cycle', None)
+    billing_cycle_val = billing_cycle.value if hasattr(billing_cycle, 'value') else (billing_cycle or "weekly")
+
     customer = models.Customer(
         name=user_in.name,
         email=user_in.email,
@@ -156,8 +161,8 @@ def register(
         tax_id=getattr(user_in, 'tax_id', None) or '',
         business_description=getattr(user_in, 'business_description', None) or '',
         hashed_password=security.get_password_hash(user_in.password),
-        customer_type="direct",
-        billing_cycle=getattr(user_in, 'billing_cycle', None) or "weekly",
+        customer_type=c_type_val,
+        billing_cycle=billing_cycle_val,
         is_verified=True,
         is_active=True,
         status="active"

@@ -11,9 +11,12 @@ except ImportError:
 
 class Settings(BaseSettings):
     # API Settings
+    APP_ENV: str = "development"
     PROJECT_NAME: str = "B2B Meat Platform API"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
+    BASE_URL: Optional[str] = None
+    PUBLIC_BASE_URL: Optional[str] = None
 
     # Database (explicit)
     # Database (explicit - Optional if DATABASE_URL is set)
@@ -110,7 +113,8 @@ class Settings(BaseSettings):
     WHATSAPP_VERIFY_TOKEN: Optional[str] = "farm2cook_default_verify_token"
 
     class Config:
-        env_file = ".env"
+        import os
+        env_file = (".env", f".env.{os.getenv('APP_ENV', 'development')}")
         case_sensitive = True
         extra = "allow"  # 🔑 allows future env vars safely
 

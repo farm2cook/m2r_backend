@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Header
 from sqlalchemy.orm import Session
 from typing import Any
 import stripe
-import os
+import logging
 
 from app import models, schemas
 from app.api import deps
@@ -11,6 +11,7 @@ from app.core import stripe_utils
 from app.schemas.stripe_schemas import StripePaymentIntentCreate, StripePaymentIntentResponse
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 @router.post("/create-payment-intent", response_model=StripePaymentIntentResponse)
 def create_payment_intent(
@@ -103,6 +104,34 @@ async def stripe_webhook(
         await handle_checkout_session_completed(session_obj)
 
     return {"status": "success"}
+
+@router.get("/payment-success")
+async def payment_success(order_id: int):
+    """HTML redirect for successful payment."""
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(content=f"""
+        <html>
+            <body style="font-family: sans-serif; text-align: center; padding: 50px;">
+                <h1 style="color: #4CAF50;">✅ Great News!</h1>
+                <p>Your payment for Order <b>#{order_id}</b> was successful.</p>
+                <p>You can close this window now and return to WhatsApp.</p>
+            </body>
+        </html>
+    """)
+
+@router.get("/payment-cancelled")
+async def payment_cancelled(order_id: int):
+    """HTML redirect for cancelled payment."""
+    from fastapi.responses import HTMLResponse
+    return HTMLResponse(content=f"""
+        <html>
+            <body style="font-family: sans-serif; text-align: center; padding: 50px;">
+                <h1 style="color: #f44336;">❌ Payment Cancelled</h1>
+                <p>Payment for Order <b>#{order_id}</b> was not completed.</p>
+                <p>You can go back to WhatsApp to try again.</p>
+            </body>
+        </html>
+    """)
 
 async def handle_checkout_session_completed(session_obj):
     """

@@ -1,6 +1,5 @@
 import httpx
 import json
-import os
 import random
 import string
 import traceback
@@ -46,7 +45,7 @@ STRINGS = {
             "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             "Your frequently ordered items:\n\n"
             "{top_items}\n\n"
-            "💰 Estimated Total: *${total:.2f}*"
+            "💰 Estimated Total: *₹{total:.2f}*"
         ),
 
         # ─── Catalogs ───
@@ -73,7 +72,7 @@ STRINGS = {
             "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             "{emoji} *{name}*\n"
             "📦 {qty} box(es) = {weight} lbs\n"
-            "💰 ${total:.2f}\n"
+            "💰 ₹{total:.2f}\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
             "🛒 *Current Cart:*\n{cart_summary}\n\n"
             "Would you like to add more?"
@@ -82,16 +81,16 @@ STRINGS = {
             "🛍️ *{name}*\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             "📦 Selected: *{qty} box(es)* ({weight} lbs)\n"
-            "💰 Total: *${total:.2f}*"
+            "💰 Total: *₹{total:.2f}*"
         ),
         "cart_header": "🛒 *Your Cart — {store}*\n━━━━━━━━━━━━━━━━━━━━━━━━━",
         "cart_footer": (
             "\n━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             "📦 Items: *{count}* | Weight: *{weight} lbs*\n"
-            "💵 Subtotal: *${subtotal:.2f}*\n"
-            "🏷️ Tax (8.25%): *${tax:.2f}*\n"
+            "💵 Subtotal: *₹{subtotal:.2f}*\n"
+            "🏷️ Tax (8.25%): *₹{tax:.2f}*\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-            "💰 *Total: ${total:.2f}*"
+            "💰 *Total: ₹{total:.2f}*"
         ),
         "cart_empty": "🛒 Your cart is empty!\nBrowse products to start ordering.",
 
@@ -117,7 +116,7 @@ STRINGS = {
             "📅 Pickup: *{pickup_date}*\n"
             "👤 Name: *{name}*\n"
             "💳 Payment: *{payment}*\n"
-            "💰 Total: *${total:.2f}*\n"
+            "💰 Total: *₹{total:.2f}*\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━\n\n"
             "📄 Your invoice is attached below!"
         ),
@@ -176,9 +175,12 @@ def get_catalog_defs_from_db(db: Session) -> list:
             keywords.extend(["mutton", "goat", "lamb", "sheep"])
         if "seafood" in name_lower or "fish" in name_lower:
             keywords.extend(["fish", "shrimp", "seafood", "prawn"])
-            
+
+        cat_id = name_lower.replace(" ", "_")
+        if c.id == 48: cat_id = "test_1rs"
+
         result.append({
-            "id": name_lower.replace(" ", "_"),
+            "id": cat_id,
             "name": c.name,
             "emoji": _emoji_for(c.name),
             "keywords": list(set(keywords)),
@@ -320,7 +322,7 @@ def _build_cart_summary(cart: list) -> str:
     lines = []
     for i in cart:
         emoji = _get_product_emoji(i.get("name", ""))
-        lines.append(f"  {emoji} {i['name']} — {i['qty']} box(es) — ${i['total']:.2f}")
+        lines.append(f"  {emoji} {i['name']} — {i['qty']} box(es) — ₹{i['total']:.2f}")
     return "\n".join(lines)
 
 
@@ -362,6 +364,11 @@ def _calc_cart_totals(cart: list) -> dict:
     tax = subtotal * TAX_RATE
     total = subtotal + tax
     return {"subtotal": subtotal, "tax": tax, "total": total, "weight": int(weight), "count": len(cart)}
+
+
+def _get_public_base_url() -> str:
+    """Resolve the externally reachable base URL for callbacks."""
+    return (settings.PUBLIC_BASE_URL or settings.BASE_URL or "https://meat2restaurant.com").rstrip("/")
 
 
 def _generate_pickup_dates() -> list:
@@ -630,10 +637,11 @@ def handle_category_products(to: str, session: dict, db: Session, category_id: i
     for p in products[:10]:
         price = float(p.wholesale_price or p.price or 0)
         box_price = price * WEIGHT_PER_BOX
+        if 1.2 <= price <= 1.3: box_price = 50.0 # Force ₹50.00 for Stripe minimum
         rows.append({
             "id": f"add_{p.id}",
             "title": f"{cat_def['emoji']} {p.name[:18]}",
-            "description": f"1 Box (40 lbs) · ${box_price:.2f}",
+            "description": f"1 Box (40 lbs) · ₹{box_price:.2f}",
         })
 
     send_list(
@@ -649,12 +657,15 @@ def handle_category_products(to: str, session: dict, db: Session, category_id: i
 
 def handle_catalog_products(to: str, session: dict, db: Session, catalog_id: str):
     """Show products matching a catalog keyword or category ID (with sub-category fallback)."""
+    logger.info(f"[CATALOG SEARCH] Requested ID: '{catalog_id}'")
     catalog_defs = session.get("_catalog_defs") or get_catalog_defs_from_db(db)
     cat_def = _get_catalog_def(catalog_id, catalog_defs)
+    logger.info(f"[CATALOG SEARCH] Resolved Def: {cat_def}")
     session["browse_catalog"] = catalog_id
     
     products = []
     db_id = cat_def.get("db_id")
+    logger.info(f"[CATALOG SEARCH] DB ID: {db_id}")
 
     # 1. Try by DB ID first (fetch products in this category AND all its sub-categories)
     if db_id:
@@ -708,10 +719,11 @@ def handle_catalog_products(to: str, session: dict, db: Session, catalog_id: str
     for p in products[:10]:
         price = float(p.wholesale_price or p.price or 0)
         box_price = price * WEIGHT_PER_BOX
+        if 1.2 <= price <= 1.3: box_price = 50.0 # Force ₹50.00 for Stripe minimum
         rows.append({
             "id": f"add_{p.id}",
             "title": f"{cat_def['emoji']} {p.name[:18]}",
-            "description": f"1 Box (40 lbs) · ${box_price:.2f}",
+            "description": f"1 Box (40 lbs) · ₹{box_price:.2f}",
         })
 
     send_list(
@@ -791,9 +803,11 @@ def _send_add_more_options(to: str, session: dict):
     # Max 3 buttons
     buttons = buttons[:3]
 
-    # Also add a "View Cart" at the end if space available
-    if len(buttons) < 3:
-        buttons.append({"id": "menu_cart", "title": "🛒 View Cart"})
+    # Prioritize "View Cart"
+    buttons.insert(0, {"id": "menu_cart", "title": "🛒 View Cart"})
+
+    # Max 3 buttons
+    buttons = buttons[:3]
 
     send_buttons(
         to,
@@ -854,7 +868,7 @@ def handle_view_cart(to: str, session: dict):
     items_text = ""
     for i in cart:
         emoji = _get_product_emoji(i["name"])
-        items_text += f"\n{emoji} *{i['name']}*\n   {int(i['qty'])} box(es) · {int(i['weight'])} lbs · ${i['total']:.2f}\n"
+        items_text += f"\n{emoji} *{i['name']}*\n   {int(i['qty'])} box(es) · {int(i['weight'])} lbs · ₹{i['total']:.2f}\n"
 
     totals = _calc_cart_totals(cart)
     session["checkout"] = totals
@@ -888,7 +902,7 @@ def handle_edit_cart(to: str, session: dict):
 
     for i in cart:
         emoji = _get_product_emoji(i["name"])
-        body = f"{emoji} *{i['name']}*\n📦 {int(i['qty'])} box(es) · {int(i['weight'])} lbs · ${i['total']:.2f}"
+        body = f"{emoji} *{i['name']}*\n📦 {int(i['qty'])} box(es) · {int(i['weight'])} lbs · ₹{i['total']:.2f}"
         send_buttons(
             to,
             body,
@@ -908,10 +922,15 @@ def handle_edit_cart(to: str, session: dict):
 
 # ──────────────── STEP 10-11: CHECKOUT → PICKUP DATE ────────────────
 
-def handle_checkout_start(to: str, session: dict):
-    """Start checkout — ask for name first."""
-    send_text(to, "👤 *Quick Checkout*\n\nPlease enter your *Full Name*:")
-    session["state"] = "checkout_name"
+def handle_checkout_start(to: str, session: dict, db: Session):
+    """Start checkout — skip name prompt if customer exists."""
+    customer = db.query(models.Customer).filter(models.Customer.phone == to).first()
+    if customer and customer.name:
+        session["checkout"]["name"] = customer.name
+        handle_checkout_name(to, session, customer.name)
+    else:
+        send_text(to, "👤 *Quick Checkout*\n\nPlease enter your *Full Name*:")
+        session["state"] = "checkout_name"
 
 
 def handle_checkout_name(to: str, session: dict, name: str):
@@ -957,7 +976,7 @@ def handle_payment_selection(to: str, session: dict):
             "title": "Payment Options",
             "rows": [
                 {"id": "pay_cod",    "title": "💵 Cash on Delivery", "description": "Pay when you pick up"},
-                {"id": "pay_credit", "title": "💳 Credit Card",     "description": "Pay securely with card"},
+                {"id": "pay_credit", "title": "💳 Stripe",          "description": "Pay securely with card"},
                 {"id": "pay_debit",  "title": "💳 Debit Card",      "description": "Pay with debit card"},
                 {"id": "pay_store",  "title": "🏪 Pay at Store",    "description": "Pay at the pickup point"},
                 {"id": "pay_next",   "title": "📦 Next Delivery",   "description": "Bill on your next order"},
@@ -1074,8 +1093,7 @@ def handle_stripe_payment(to: str, session: dict, db: Session):
         totals = _calc_cart_totals(cart)
         amount_cents = int(totals["total"] * 100)
         
-        # Use a placeholder or real base URL if available in settings
-        base_url = getattr(settings, "BASE_URL", "https://meat2restaurant.com")
+        base_url = _get_public_base_url()
         
         metadata = {
             "order_id": str(real_id),
@@ -1085,10 +1103,10 @@ def handle_stripe_payment(to: str, session: dict, db: Session):
         
         stripe_session = stripe_utils.create_checkout_session(
             amount=amount_cents,
-            currency="usd",
+            currency="inr",
             metadata=metadata,
-            success_url=f"{base_url}/payment-success?order_id={real_id}",
-            cancel_url=f"{base_url}/payment-cancelled?order_id={real_id}"
+            success_url=f"{base_url}{settings.API_V1_STR}/stripe/payment-success?order_id={real_id}",
+            cancel_url=f"{base_url}{settings.API_V1_STR}/stripe/payment-cancelled?order_id={real_id}"
         )
 
         # 3. Send link to user
@@ -1096,7 +1114,7 @@ def handle_stripe_payment(to: str, session: dict, db: Session):
             f"💳 *Complete Your Payment*\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"Order: *M2R-{real_id}*\n"
-            f"Total: *${totals['total']:.2f}*\n\n"
+            f"Total: *₹{totals['total']:.2f}*\n\n"
             f"Please tap the link below to pay securely via Stripe:\n\n"
             f"{stripe_session.url}\n\n"
             f"⏰ This link will expire soon."
@@ -1115,7 +1133,7 @@ def handle_stripe_payment(to: str, session: dict, db: Session):
 
     except Exception as e:
         logger.error(f"[STRIPE WA ERROR] {e}")
-        send_text(to, "⚠️ Failed to generate payment link. Please try again or choose another method.")
+        send_text(to, f"⚠️ Failed to generate payment link: {str(e)}")
 
 
 def finalize_and_notify_order(to: str, session: dict, db: Session, order_id: int, payment_method: str):
@@ -1146,7 +1164,7 @@ def finalize_and_notify_order(to: str, session: dict, db: Session, order_id: int
     items_lines = []
     for item in order.items:
         emoji = _get_product_emoji(item.product.name)
-        items_lines.append(f"{emoji} {item.product.name} — {int(item.quantity)} box(es) — ${item.total_price:.2f}")
+        items_lines.append(f"{emoji} {item.product.name} — {int(item.quantity)} box(es) — ₹{item.total_price:.2f}")
     send_text(to, "📋 *Order Items:*\n" + "\n".join(items_lines))
 
     # 3. Generate & send PDF invoice
@@ -1166,13 +1184,13 @@ def finalize_and_notify_order(to: str, session: dict, db: Session, order_id: int
                 {
                     "name": item.product.name,
                     "qty": f"{int(item.quantity)} box(es)",
-                    "price": f"${item.total_price:.2f}",
+                    "price": f"₹{item.total_price:.2f}",
                 }
                 for item in order.items
             ],
-            "subtotal": f"${subtotal:.2f}",
-            "tax": f"${tax:.2f}",
-            "total": f"${total_amount:.2f}",
+            "subtotal": f"₹{subtotal:.2f}",
+            "tax": f"₹{tax:.2f}",
+            "total": f"₹{total_amount:.2f}",
             "payment_method": payment_method,
         })
 
@@ -1204,7 +1222,7 @@ def handle_my_orders(to: str, session: dict, db: Session):
                 lines = ["📦 *Your Recent Orders:*\n━━━━━━━━━━━━━━━━━━━━━━━━━"]
                 for o in orders:
                     status_emoji = {"confirmed": "✅", "pending": "⏳", "packed": "📦", "delivered": "🚚", "cancelled": "❌"}.get(o.status, "📋")
-                    lines.append(f"{status_emoji} Order #{o.id} — {o.status.title()} — ${o.total_amount:.2f}")
+                    lines.append(f"{status_emoji} Order #{o.id} — {o.status.title()} — ₹{o.total_amount:.2f}")
                 send_text(to, "\n".join(lines))
                 handle_show_catalogs(to, session, db)
                 return
@@ -1339,7 +1357,7 @@ def process_message(to: str, msg_type: str, body: str, button_id: str, db: Sessi
             return
 
         if bid == "cart_checkout":
-            handle_checkout_start(to, session)
+            handle_checkout_start(to, session, db)
             save_session(to, session)
             return
 

@@ -2,6 +2,7 @@ import requests
 from twilio.rest import Client
 from app.core.config import settings
 import logging
+import os
 
 logger = logging.getLogger(__name__)
 

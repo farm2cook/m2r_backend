@@ -94,6 +94,7 @@ class CustomerRegister(BaseModel):
     billing_cycle: Optional[BillingCycle] = BillingCycle.WEEKLY
     business_type: Optional[str] = None
     years_in_business: Optional[str] = None
+    customer_type: Optional[CustomerType] = CustomerType.DIRECT
 
 # Public Application (No Password - Admin generates it)
 class CustomerApply(BaseModel):
